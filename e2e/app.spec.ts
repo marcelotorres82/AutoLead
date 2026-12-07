@@ -111,3 +111,85 @@ test("exportação autenticada", async ({ request, page }) => {
   expect(response.ok()).toBeTruthy();
   expect((await response.body())[0]).toBe(0xef);
 });
+
+test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem overflow em 390/768/1440px", async ({
+  page,
+}) => {
+  // Tema escuro por padrão e alternância para claro
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.getByRole("button", { name: "Alternar tema" }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.getByRole("button", { name: "Alternar tema" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+
+  // Navegação pelas novas telas operacionais
+  await page.goto("/cyber-intel");
+  await expect(
+    page.getByRole("heading", { name: /Cyber Intel/ }),
+  ).toBeVisible();
+
+  await page.goto("/rfp");
+  await expect(
+    page.getByRole("heading", { name: /RFP Intelligence/ }),
+  ).toBeVisible();
+
+  await page.goto("/agents");
+  await expect(page.getByRole("heading", { name: /Agentes/ })).toBeVisible();
+  await expect(page.getByText("ATLAS", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByText("SENTINEL", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText("HUNTER", { exact: true }).first()).toBeVisible();
+
+  await page.goto("/engineering");
+  await expect(
+    page.getByRole("heading", { name: /Engenharia/ }),
+  ).toBeVisible();
+
+  // Filtros combináveis e sincronizados na URL + detalhes ICP
+  await page.goto("/companies?vertical=Retail&minIcp=50");
+  await expect(
+    page.getByRole("table").getByText(/Aurora Mercado Digital/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("table").getByText(/Fundação Verde Amanhã/),
+  ).toBeHidden();
+
+  await page.goto("/companies/demo-aurora");
+  await expect(page.getByText("ICP (Purchase Fit)")).toBeVisible();
+  await expect(page.getByText("Feedback humano (precisão)")).toBeVisible();
+
+  // Responsividade sem overflow horizontal em 390, 768 e 1440px
+  const shotDir = process.env.CAPTURE_SCREENSHOTS_DIR;
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/dashboard");
+    await page.waitForLoadState("networkidle");
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(width + 1);
+    if (shotDir) {
+      await page.waitForTimeout(400);
+      await page.screenshot({
+        path: `${shotDir}/dashboard-${width}px.png`,
+        fullPage: true,
+      });
+    }
+  }
+  if (shotDir) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/agents");
+    await page.waitForLoadState("networkidle");
+    await page.screenshot({
+      path: `${shotDir}/agents-1440px.png`,
+      fullPage: true,
+    });
+    await page.goto("/companies");
+    await page.waitForLoadState("networkidle");
+    await page.screenshot({
+      path: `${shotDir}/companies-1440px.png`,
+      fullPage: true,
+    });
+  }
+});

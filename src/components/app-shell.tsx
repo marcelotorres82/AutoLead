@@ -322,20 +322,13 @@ export function AppShell({
             variant="ghost"
             size="icon"
             aria-label="Alternar tema"
-            title={
-              resolvedTheme === "dark"
-                ? "Mudar para tema claro"
-                : "Mudar para tema escuro"
-            }
+            title="Alternar tema escuro/claro"
             onClick={() =>
               setTheme(resolvedTheme === "dark" ? "light" : "dark")
             }
           >
-            {resolvedTheme === "dark" ? (
-              <Sun className="size-5 text-amber-300" />
-            ) : (
-              <Moon className="size-5 text-slate-700" />
-            )}
+            <Sun className="hidden size-5 text-amber-300 dark:block" />
+            <Moon className="block size-5 text-slate-700 dark:hidden" />
           </Button>
 
           <Button

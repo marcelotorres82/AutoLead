@@ -354,7 +354,7 @@ export default function Dashboard() {
         </div>
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
         {kpiCards.map(({ label, value, sub, href, icon: Icon, accent }) => (
           <Link key={label} href={href} className="group block">
             <Card className="h-full transition hover:border-[#38bdf8]/60">
@@ -537,7 +537,7 @@ export default function Dashboard() {
           <CardContent className="overflow-x-auto">
             {radarCompanies.length ? (
               <table className="w-full min-w-[1050px] text-left text-sm">
-                <thead className="border-b text-xs uppercase text-slate-500 dark:text-slate-400">
+                <thead className="border-b text-xs uppercase whitespace-nowrap text-slate-500 dark:text-slate-400">
                   <tr>
                     <th className="p-3">Empresa</th>
                     <th className="p-3">Vertical</th>

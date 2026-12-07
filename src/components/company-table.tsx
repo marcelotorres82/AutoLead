@@ -450,9 +450,9 @@ export function CompanyTable() {
           <option value="date">Ordenar: Mais recentes</option>
           <option value="name">Ordenar: Nome A–Z</option>
         </select>
-        <div className="flex items-center gap-2 text-xs">
-          <label className="flex flex-1 flex-col gap-1">
-            <span>ICP mín: {minIcp}</span>
+        <div className="flex min-w-0 items-center gap-3 text-xs">
+          <label className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="truncate">ICP mín: {minIcp}</span>
             <input
               type="range"
               min="0"
@@ -462,11 +462,11 @@ export function CompanyTable() {
                 setMinIcp(Number(e.target.value));
                 setPage(1);
               }}
-              className="accent-[#38bdf8]"
+              className="w-full min-w-0 accent-[#38bdf8]"
             />
           </label>
-          <label className="flex flex-1 flex-col gap-1">
-            <span>Opp mín: {minOpp}</span>
+          <label className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="truncate">Opp mín: {minOpp}</span>
             <input
               type="range"
               min="0"
@@ -476,7 +476,7 @@ export function CompanyTable() {
                 setMinOpp(Number(e.target.value));
                 setPage(1);
               }}
-              className="accent-[#38bdf8]"
+              className="w-full min-w-0 accent-[#38bdf8]"
             />
           </label>
         </div>
@@ -668,7 +668,7 @@ export function CompanyTable() {
         </div>
 
         <table className="hidden w-full min-w-[1380px] text-left text-sm md:table">
-          <thead className="border-b border-[#d5dfec] bg-[#eef3fa] text-xs uppercase text-slate-600 dark:border-[#26364a] dark:bg-[#16243a] dark:text-slate-300">
+          <thead className="border-b border-[#d5dfec] bg-[#eef3fa] text-xs uppercase whitespace-nowrap text-slate-600 dark:border-[#26364a] dark:bg-[#16243a] dark:text-slate-300">
             <tr>
               <th className="p-4">
                 <input
