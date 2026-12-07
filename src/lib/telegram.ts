@@ -1,10 +1,21 @@
 import "server-only";
 
+import { eq, ilike, isNull, and } from "drizzle-orm";
+import { getDb, isDatabaseConfigured } from "@/db";
+import { companies, telegramNotifications } from "@/db/schema";
+import {
+  listAgentStatuses,
+  setAgentPaused,
+} from "@/lib/agents/orchestrator";
+import { recordCompanyFeedback } from "@/lib/analytics-repository";
 import { listCompanySummaries } from "@/lib/company-repository";
+import { dateInSaoPaulo } from "@/lib/domain";
 import { enqueueResearch } from "@/lib/enqueue-research";
 import { env } from "@/lib/env";
+import { listIntelligenceEvents } from "@/lib/intelligence-repository";
 import { listVerticals } from "@/lib/operations-repository";
 import {
+  escapeTelegramHtml,
   sendTelegramCompanies,
   sendTelegramMessage,
 } from "@/lib/providers/telegram";
@@ -15,31 +26,28 @@ import {
 
 const keyboard = {
   keyboard: [
-    [{ text: "/empresas 10" }, { text: "/verticais" }],
-    [{ text: "/pesquisar geral" }, { text: "/ajuda" }],
+    [{ text: "/radar 10" }, { text: "/status" }],
+    [{ text: "/rfp 5" }, { text: "/incidentes 5" }],
+    [{ text: "/empresas 10" }, { text: "/ajuda" }],
   ],
   resize_keyboard: true as const,
 };
 
-const helpMessage = `<b>Prospect Radar</b> 📡
+const helpMessage = `<b>Atlas Command Center · IRIS</b> 📡
 
+/status — saúde dos agentes, quotas e custo mensal
+/radar 10 — contas elegíveis (ICP >= 50 e gate aprovado)
+/rfp 5 — RFPs e licitações oficiais ativas
+/incidentes 5 — incidentes cibernéticos verificados
 /empresas 10 — últimas empresas salvas
 /vertical Retail 10 — empresas salvas por vertical
-/verticais — mostra as verticais disponíveis
+/verticais — mostra as 9 verticais canônicas
 /pesquisar geral — inicia pesquisa ampla
 /pesquisar Retail — inicia pesquisa por vertical
-/ajuda — mostra este menu
-
-Você também pode escrever “empresas de varejo” ou “pesquisar educação”.`;
-
-function saoPauloDate() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Sao_Paulo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-}
+/pause [agente|all] — pausa agente(s)
+/resume [agente|all] — retoma agente(s)
+/feedback Empresa positivo|negativo [motivo] — registra precisão humana
+/ajuda — mostra este menu`;
 
 async function resolveVertical(query: string) {
   const available = (await listVerticals()).map((vertical) => vertical.name);
@@ -49,14 +57,250 @@ async function resolveVertical(query: string) {
   };
 }
 
+export async function sendDeduplicatedTelegramAlert(input: {
+  dedupeKey: string;
+  chatId: string;
+  category:
+    | "DAILY_DIGEST"
+    | "VERIFIED_ALERT"
+    | "RFP_ALERT"
+    | "INCIDENT_ALERT"
+    | "MANUAL_TEST";
+  htmlText: string;
+  payload?: Record<string, unknown>;
+}): Promise<{ sent: boolean; duplicate: boolean; error?: string }> {
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    return {
+      sent: false,
+      duplicate: false,
+      error: "TELEGRAM_BOT_TOKEN não configurado",
+    };
+  }
+
+  if (isDatabaseConfigured()) {
+    const db = getDb();
+    const [existing] = await db
+      .select({ id: telegramNotifications.id, status: telegramNotifications.status })
+      .from(telegramNotifications)
+      .where(eq(telegramNotifications.dedupeKey, input.dedupeKey))
+      .limit(1);
+
+    if (existing?.status === "SENT") {
+      return { sent: false, duplicate: true };
+    }
+
+    const [record] = existing
+      ? [existing]
+      : await db
+          .insert(telegramNotifications)
+          .values({
+            dedupeKey: input.dedupeKey,
+            chatId: input.chatId,
+            category: input.category,
+            payload: input.payload ?? {},
+            status: "PENDING",
+            attempts: 0,
+          })
+          .onConflictDoNothing({ target: telegramNotifications.dedupeKey })
+          .returning({
+            id: telegramNotifications.id,
+            status: telegramNotifications.status,
+          });
+
+    if (!record) return { sent: false, duplicate: true };
+
+    try {
+      await sendTelegramMessage(input.chatId, input.htmlText, keyboard);
+      await db
+        .update(telegramNotifications)
+        .set({
+          status: "SENT",
+          attempts: 1,
+          sentAt: new Date(),
+          lastError: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(telegramNotifications.id, record.id));
+      return { sent: true, duplicate: false };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      await db
+        .update(telegramNotifications)
+        .set({
+          status: "FAILED",
+          attempts: 1,
+          lastError: msg.slice(0, 300),
+          updatedAt: new Date(),
+        })
+        .where(eq(telegramNotifications.id, record.id));
+      return { sent: false, duplicate: false, error: msg };
+    }
+  }
+
+  await sendTelegramMessage(input.chatId, input.htmlText, keyboard);
+  return { sent: true, duplicate: false };
+}
+
 export async function handleTelegramText(
   chatId: string,
   text: string,
   updateId: number,
 ) {
   const command = parseTelegramCommand(text);
+
+  if (command.type === "forbidden") {
+    return sendTelegramMessage(
+      chatId,
+      `<b>Ação bloqueada</b> ⛔\n\n${escapeTelegramHtml(command.reason)}`,
+      keyboard,
+    );
+  }
+
   if (command.type === "help")
     return sendTelegramMessage(chatId, helpMessage, keyboard);
+
+  if (command.type === "status") {
+    const status = await listAgentStatuses();
+    const lines = status.agents.map(
+      (a) =>
+        `• <b>${escapeTelegramHtml(a.displayName)}</b>: ${escapeTelegramHtml(a.status)}${a.paused ? " (pausado)" : ""}`,
+    );
+    const msg = `<b>Atlas Command Center — Status</b>\n\n${lines.join("\n")}\n\nBuscas hoje: ${status.usage.searchesToday}/${status.usage.limits.dailySearchQuota}\nChamadas IA hoje: ${status.usage.aiCallsToday}/${status.usage.limits.dailyAiQuota}\nCusto mensal: US$ ${status.usage.monthlyCostUsd.toFixed(2)} / US$ ${status.usage.limits.monthlyBudgetUsd.toFixed(2)}`;
+    return sendTelegramMessage(chatId, msg, keyboard);
+  }
+
+  if (command.type === "radar") {
+    const eligible = await listCompanySummaries({
+      limit: command.limit,
+      onlyEligible: true,
+    });
+    return sendTelegramCompanies(
+      chatId,
+      eligible,
+      "Radar Elegível (ICP >= 50 · Evidence Gate OK)",
+    );
+  }
+
+  if (command.type === "rfp") {
+    const { events } = await listIntelligenceEvents({
+      eventType: "RFP",
+      verificationStatus: "OPEN",
+      limit: command.limit,
+    });
+    if (!events.length) {
+      return sendTelegramMessage(
+        chatId,
+        "<b>RFPs Ativas (HUNTER)</b>\n\nNenhuma RFP oficial aberta verificada no momento.",
+        keyboard,
+      );
+    }
+    const body = events
+      .map((ev, i) => {
+        const deadline = ev.deadlineAt
+          ? new Date(ev.deadlineAt).toLocaleString("pt-BR", {
+              timeZone: "America/Sao_Paulo",
+            })
+          : "Prazo não informado";
+        const val = ev.estimatedValue
+          ? ` · R$ ${ev.estimatedValue.toLocaleString("pt-BR")}`
+          : "";
+        return `${i + 1}. <a href="${escapeTelegramHtml(ev.sourceUrl)}"><b>${escapeTelegramHtml(ev.organizationName)}</b></a>\n${escapeTelegramHtml(ev.title.slice(0, 140))}\nPrazo (BRT): ${escapeTelegramHtml(deadline)}${val} · ${escapeTelegramHtml(ev.recommendedSolution ?? "WAAP")}`;
+      })
+      .join("\n\n");
+    return sendTelegramMessage(
+      chatId,
+      `<b>RFPs Oficiais Ativas (HUNTER)</b>\n\n${body}`,
+      keyboard,
+    );
+  }
+
+  if (command.type === "incidents") {
+    const { events } = await listIntelligenceEvents({
+      eventType: "CYBER_INCIDENT",
+      verificationStatus: "VERIFIED",
+      limit: command.limit,
+    });
+    if (!events.length) {
+      return sendTelegramMessage(
+        chatId,
+        "<b>Incidentes Verificados (SENTINEL)</b>\n\nNenhum incidente confirmado registrado recentemente. Alegações não confirmadas permanecem fora de alerta.",
+        keyboard,
+      );
+    }
+    const body = events
+      .map((ev, i) => {
+        const pub = ev.publishedAt ? ev.publishedAt.slice(0, 10) : "s/d";
+        return `${i + 1}. <a href="${escapeTelegramHtml(ev.sourceUrl)}"><b>${escapeTelegramHtml(ev.organizationName)}</b></a> (${escapeTelegramHtml(ev.verificationStatus)})\n${escapeTelegramHtml(ev.title.slice(0, 140))}\nFonte: ${escapeTelegramHtml(ev.sourceName)} · Pub: ${pub} · Solução: ${escapeTelegramHtml(ev.recommendedSolution ?? "Guardicore")}`;
+      })
+      .join("\n\n");
+    return sendTelegramMessage(
+      chatId,
+      `<b>Incidentes Verificados (SENTINEL)</b>\n\n${body}`,
+      keyboard,
+    );
+  }
+
+  if (command.type === "pause") {
+    const res = await setAgentPaused(command.target, true, `telegram:${chatId}`);
+    return sendTelegramMessage(
+      chatId,
+      `<b>Pausa aplicada</b> ⏸️\n\nAlvo: ${escapeTelegramHtml(res.target)} (${res.updated} agente(s) pausado(s)).`,
+      keyboard,
+    );
+  }
+
+  if (command.type === "resume") {
+    const res = await setAgentPaused(
+      command.target,
+      false,
+      `telegram:${chatId}`,
+    );
+    return sendTelegramMessage(
+      chatId,
+      `<b>Execução retomada</b> ▶️\n\nAlvo: ${escapeTelegramHtml(res.target)} (${res.updated} agente(s) ativo(s)).`,
+      keyboard,
+    );
+  }
+
+  if (command.type === "feedback") {
+    if (!isDatabaseConfigured()) {
+      return sendTelegramMessage(
+        chatId,
+        "Banco de dados não configurado para registrar feedback.",
+        keyboard,
+      );
+    }
+    const [company] = await getDb()
+      .select({ id: companies.id, name: companies.name })
+      .from(companies)
+      .where(
+        and(
+          isNull(companies.deletedAt),
+          ilike(companies.name, `%${command.companyQuery}%`),
+        ),
+      )
+      .limit(1);
+    if (!company) {
+      return sendTelegramMessage(
+        chatId,
+        `Empresa "${escapeTelegramHtml(command.companyQuery)}" não encontrada na base.`,
+        keyboard,
+      );
+    }
+    await recordCompanyFeedback({
+      companyId: company.id,
+      rating: command.rating,
+      reason: command.reason,
+      source: "TELEGRAM",
+      actor: `telegram:${chatId}`,
+    });
+    return sendTelegramMessage(
+      chatId,
+      `<b>Feedback registrado</b> ✅\n\nEmpresa: ${escapeTelegramHtml(company.name)}\nAvaliação: ${command.rating === "GOOD_FIT" ? "Positivo (Good Fit)" : "Negativo (Falso Positivo)"}${command.reason ? `\nMotivo: ${escapeTelegramHtml(command.reason)}` : ""}`,
+      keyboard,
+    );
+  }
+
   if (command.type === "verticals") {
     const verticals = await listVerticals();
     return sendTelegramMessage(
@@ -65,10 +309,12 @@ export async function handleTelegramText(
       keyboard,
     );
   }
+
   if (command.type === "list") {
-    const companies = await listCompanySummaries({ limit: command.limit });
-    return sendTelegramCompanies(chatId, companies, "Empresas mais recentes");
+    const listed = await listCompanySummaries({ limit: command.limit });
+    return sendTelegramCompanies(chatId, listed, "Empresas mais recentes");
   }
+
   if (command.type === "vertical") {
     const { available, matches } = await resolveVertical(command.query);
     if (!matches.length)
@@ -76,16 +322,17 @@ export async function handleTelegramText(
         chatId,
         `Vertical não encontrada. Use /verticais.\n\nDisponíveis: ${available.join(", ")}`,
       );
-    const companies = await listCompanySummaries({
+    const listed = await listCompanySummaries({
       limit: command.limit,
       verticalNames: matches,
     });
     return sendTelegramCompanies(
       chatId,
-      companies,
+      listed,
       `Empresas — ${matches.join(" + ")}`,
     );
   }
+
   if (command.type === "research") {
     let criteria: string | undefined;
     let label = "todas as verticais ativas";
@@ -99,18 +346,72 @@ export async function handleTelegramText(
       label = matches.join(" + ");
       criteria = `Empresas brasileiras da vertical ${label}`;
     }
-    await enqueueResearch(saoPauloDate(), `telegram-${updateId}`, criteria);
+    await enqueueResearch(dateInSaoPaulo(), `telegram-${updateId}`, criteria);
     return sendTelegramMessage(
       chatId,
-      `<b>Pesquisa iniciada</b> 🔎\n\nEscopo: ${label}\nVou enviar os nomes quando terminar.`,
+      `<b>Pesquisa iniciada</b> 🔎\n\nEscopo: ${label}\nVou enviar as contas elegíveis verificadas quando terminar.`,
       keyboard,
     );
   }
+
   return sendTelegramMessage(
     chatId,
     "Não entendi esse pedido. Use /ajuda para ver os comandos.",
     keyboard,
   );
+}
+
+export async function sendVerifiedDailyDigest(): Promise<{
+  sent: number;
+  skipped: boolean;
+}> {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
+    return { sent: 0, skipped: true };
+  }
+  const today = dateInSaoPaulo();
+  const [eligible, openRfps, verifiedIncidents] = await Promise.all([
+    listCompanySummaries({ limit: 8, onlyEligible: true }),
+    listIntelligenceEvents({
+      eventType: "RFP",
+      verificationStatus: "OPEN",
+      limit: 5,
+    }),
+    listIntelligenceEvents({
+      eventType: "CYBER_INCIDENT",
+      verificationStatus: "VERIFIED",
+      limit: 5,
+    }),
+  ]);
+
+  const htmlText = [
+    `<b>Atlas Command Center — Resumo Diário (${today})</b>`,
+    `Contas elegíveis (ICP >= 50): <b>${eligible.length}</b>`,
+    `RFPs oficiais abertas: <b>${openRfps.total}</b>`,
+    `Incidentes confirmados: <b>${verifiedIncidents.total}</b>`,
+    eligible.length
+      ? `\n<b>Top Contas Elegíveis:</b>\n${eligible
+          .slice(0, 5)
+          .map(
+            (c, i) =>
+              `${i + 1}. <a href="${escapeTelegramHtml(`${env.NEXT_PUBLIC_APP_URL}/companies/${c.id}`)}">${escapeTelegramHtml(c.name)}</a> · ${escapeTelegramHtml(c.vertical)} · ICP ${c.purchaseFitScore ?? "-"} · ${escapeTelegramHtml(c.solution)}`,
+          )
+          .join("\n")}`
+      : "\nNenhuma conta elegível nova para abordagem hoje.",
+  ].join("\n");
+
+  const result = await sendDeduplicatedTelegramAlert({
+    dedupeKey: `daily-digest:${today}`,
+    chatId: env.TELEGRAM_CHAT_ID,
+    category: "DAILY_DIGEST",
+    htmlText,
+    payload: {
+      eligibleCount: eligible.length,
+      openRfps: openRfps.total,
+      verifiedIncidents: verifiedIncidents.total,
+    },
+  });
+
+  return { sent: result.sent ? 1 : 0, skipped: result.duplicate };
 }
 
 export async function notifyTelegramResearchResult(
@@ -119,17 +420,56 @@ export async function notifyTelegramResearchResult(
 ) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
   try {
-    const companies = await listCompanySummaries({
+    // Only notify eligible accounts (READY + ICP >= 50); uncertain items stay in review queue
+    const eligible = await listCompanySummaries({
       runId,
       limit: Math.max(1, created),
+      onlyEligible: true,
     });
+    const dedupeKey = `research-run:${runId}`;
+    if (isDatabaseConfigured()) {
+      const [existing] = await getDb()
+        .select({ id: telegramNotifications.id, status: telegramNotifications.status })
+        .from(telegramNotifications)
+        .where(eq(telegramNotifications.dedupeKey, dedupeKey))
+        .limit(1);
+      if (existing?.status === "SENT") return;
+    }
+
+    if (!eligible.length) {
+      await sendDeduplicatedTelegramAlert({
+        dedupeKey,
+        chatId: env.TELEGRAM_CHAT_ID,
+        category: "VERIFIED_ALERT",
+        htmlText:
+          created > 0
+            ? `<b>Pesquisa concluída</b>\n\n${created} conta(s) coletada(s) encaminhada(s) para a fila de revisão (aguardando evidência financeira / ICP >= 50).`
+            : "<b>Pesquisa concluída</b>\n\nNenhuma empresa nova elegível encontrada.",
+        payload: { runId, created, eligible: 0 },
+      });
+      return;
+    }
+
     await sendTelegramCompanies(
       env.TELEGRAM_CHAT_ID,
-      companies,
-      created
-        ? `${created} nova${created === 1 ? " empresa" : "s empresas"} encontrada${created === 1 ? "" : "s"}`
-        : "Pesquisa concluída — nenhuma empresa nova",
+      eligible,
+      `${eligible.length} conta${eligible.length === 1 ? " elegível" : "s elegíveis"} (ICP >= 50)`,
     );
+
+    if (isDatabaseConfigured()) {
+      await getDb()
+        .insert(telegramNotifications)
+        .values({
+          dedupeKey,
+          chatId: env.TELEGRAM_CHAT_ID,
+          category: "VERIFIED_ALERT",
+          payload: { runId, created, eligible: eligible.length },
+          status: "SENT",
+          attempts: 1,
+          sentAt: new Date(),
+        })
+        .onConflictDoNothing({ target: telegramNotifications.dedupeKey });
+    }
   } catch (error) {
     console.error(
       JSON.stringify({

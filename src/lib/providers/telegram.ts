@@ -99,14 +99,30 @@ export function formatTelegramCompanies(
 ) {
   if (!companies.length)
     return [
-      `<b>${escapeTelegramHtml(title)}</b>\n\nNenhuma empresa encontrada.`,
+      `<b>${escapeTelegramHtml(title)}</b>\n\nNenhuma empresa elegível encontrada.`,
     ];
   const header = `<b>${escapeTelegramHtml(title)}</b>\n`;
   const messages: string[] = [];
   let current = header;
   for (const [index, company] of companies.entries()) {
     const url = `${env.NEXT_PUBLIC_APP_URL}/companies/${company.id}`;
-    const line = `\n${index + 1}. <a href="${escapeTelegramHtml(url)}"><b>${escapeTelegramHtml(company.name)}</b></a>\n${escapeTelegramHtml(company.vertical)} · ${escapeTelegramHtml(company.solution)} · score ${company.score}\n`;
+    const icpText =
+      company.purchaseFitScore !== null &&
+      company.purchaseFitScore !== undefined
+        ? `ICP ${company.purchaseFitScore}`
+        : "ICP pendente";
+    const oppText = `Opp ${company.opportunityScore ?? company.score}`;
+    const confText =
+      company.confidenceScore !== undefined
+        ? ` · Conf ${company.confidenceScore}`
+        : "";
+    const subText = company.subsegment ? ` / ${company.subsegment}` : "";
+    const dateText = company.discoveredAt ? ` · ${company.discoveredAt}` : "";
+    const whyLine = company.recommendation
+      ? `\nMotivo: ${escapeTelegramHtml(company.recommendation.slice(0, 180))}`
+      : "";
+    const nextStep = `\nPróximo passo: revisar evidências no painel antes de abordar.`;
+    const line = `\n${index + 1}. <a href="${escapeTelegramHtml(url)}"><b>${escapeTelegramHtml(company.name)}</b></a>\n${escapeTelegramHtml(company.vertical + subText)} · ${escapeTelegramHtml(company.solution)}\n${icpText} · ${oppText}${confText}${dateText}${whyLine}${nextStep}\n`;
     if (current.length + line.length > 3800) {
       messages.push(current);
       current = header + line;
