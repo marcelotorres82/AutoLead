@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { QualificationReport } from "@/lib/high-precision";
+import type { PurchaseFitReport } from "@/lib/purchase-fit";
 
 export const companyStatuses = [
   "Nova",
@@ -165,6 +166,10 @@ export const companySchema = z.object({
   digitalExposureScore: z.number().min(0).max(100).optional(),
   confidenceScore: z.number().min(0).max(100).optional(),
   opportunityScore: z.number().min(0).max(100).optional(),
+  purchaseFitScore: z.number().int().min(0).max(100).nullable().optional(),
+  purchaseFitVersion: z.string().optional(),
+  hasFinancialEvidence: z.boolean().optional(),
+  purchaseFitReport: z.custom<PurchaseFitReport>().optional(),
   scoringProfileVersion: z.string().optional(),
   qualification: z.custom<QualificationReport>().optional(),
   qualificationStatus: z.enum(["NEEDS_RESEARCH", "READY"]).optional(),

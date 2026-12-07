@@ -1,4 +1,116 @@
 import { verticalNames, type Company } from "@/lib/domain";
+import {
+  PURCHASE_FIT_MIN_THRESHOLD,
+  PURCHASE_FIT_VERSION,
+  type PurchaseFitReport,
+} from "@/lib/purchase-fit";
+
+function makeDemoPurchaseFit(
+  score: number,
+  hasFinancialEvidence: boolean,
+  sourceId: string,
+  sectorType: "public" | "private" = "private",
+): PurchaseFitReport {
+  const fin = hasFinancialEvidence ? Math.min(30, Math.round(score * 0.3)) : 0;
+  const size = Math.min(20, Math.round(score * 0.2));
+  const mat = Math.min(15, Math.round(score * 0.15));
+  const fit = Math.min(20, Math.round(score * 0.2));
+  const inv = Math.max(0, Math.min(15, score - fin - size - mat - fit));
+  const total = fin + size + mat + fit + inv;
+  const eligible = total >= PURCHASE_FIT_MIN_THRESHOLD && hasFinancialEvidence;
+  const url = `https://demo.prospect-radar.local/fontes/${sourceId}`;
+  const ev = (claim: string, pts: number, rule: string) =>
+    pts > 0
+      ? [
+          {
+            claim,
+            sourceUrl: url,
+            publisher: "demo.prospect-radar.local",
+            publishedAt: "2026-08-13T12:00:00.000Z",
+            sourceQuality: 90,
+            freshnessScore: 100,
+            points: pts,
+            ruleMatched: rule,
+          },
+        ]
+      : [];
+  return {
+    version: PURCHASE_FIT_VERSION,
+    score: total,
+    minimumThreshold: PURCHASE_FIT_MIN_THRESHOLD,
+    sectorType,
+    hasFinancialEvidence,
+    eligible,
+    qualificationStatus: eligible ? "READY" : "NEEDS_RESEARCH",
+    disclaimer:
+      "Score determinístico de aderência comercial (ICP) baseado em evidências de demonstração; não representa probabilidade de compra.",
+    evaluatedAt: "2026-08-13T12:00:00.000Z",
+    reasons: eligible
+      ? []
+      : [
+          ...(total < PURCHASE_FIT_MIN_THRESHOLD
+            ? [`ICP ${total} abaixo do mínimo (${PURCHASE_FIT_MIN_THRESHOLD}).`]
+            : []),
+          ...(!hasFinancialEvidence
+            ? ["Sem evidência confiável de capacidade financeira."]
+            : []),
+        ],
+    components: {
+      financialCapacity: {
+        score: fin,
+        maxScore: 30,
+        evidence: ev(
+          "Indicador público fictício de faturamento e porte financeiro.",
+          fin,
+          "demo_financial",
+        ),
+        reason: fin
+          ? "Evidência financeira de demonstração."
+          : "Sem evidência financeira verificável (0 pontos).",
+      },
+      sizeComplexity: {
+        score: size,
+        maxScore: 20,
+        evidence: ev(
+          "Operação distribuída fictícia com porte compatível.",
+          size,
+          "demo_size",
+        ),
+        reason: size ? "Porte e complexidade demonstrados." : "Sem evidência.",
+      },
+      techMaturity: {
+        score: mat,
+        maxScore: 15,
+        evidence: ev(
+          "Presença de canais digitais e arquitetura cloud fictícia.",
+          mat,
+          "demo_maturity",
+        ),
+        reason: mat ? "Maturidade digital demonstrada." : "Sem evidência.",
+      },
+      technicalFit: {
+        score: fit,
+        maxScore: 20,
+        evidence: ev(
+          "Superfície aplicacional aderente à solução recomendada (demo).",
+          fit,
+          "demo_fit",
+        ),
+        reason: fit ? "Aderência técnica demonstrada." : "Sem evidência.",
+      },
+      techInvestment: {
+        score: inv,
+        maxScore: 15,
+        evidence: ev(
+          "Sinal fictício de investimento e vagas em tecnologia.",
+          inv,
+          "demo_invest",
+        ),
+        reason: inv ? "Investimento tecnológico demonstrado." : "Sem evidência.",
+      },
+    },
+  };
+}
 
 const accessedAt = "2026-08-13";
 const makeSource = (id: string, title: string) => ({
@@ -27,6 +139,14 @@ export const demoCompanies: Company[] = [
       "Empresa fictícia de varejo omnichannel usada apenas para avaliação do produto.",
     solution: "API Security",
     score: 89,
+    opportunityScore: 84,
+    confidenceScore: 86,
+    digitalExposureScore: 82,
+    purchaseFitScore: 78,
+    purchaseFitVersion: PURCHASE_FIT_VERSION,
+    hasFinancialEvidence: true,
+    purchaseFitReport: makeDemoPurchaseFit(78, true, "aurora-site"),
+    qualificationStatus: "READY",
     apiScore: 92,
     waapScore: 84,
     guardicoreScore: 61,
@@ -80,6 +200,14 @@ export const demoCompanies: Company[] = [
       "Operação distribuída fictícia com unidades em diferentes regiões.",
     solution: "Guardicore",
     score: 82,
+    opportunityScore: 76,
+    confidenceScore: 79,
+    digitalExposureScore: 72,
+    purchaseFitScore: 68,
+    purchaseFitVersion: PURCHASE_FIT_VERSION,
+    hasFinancialEvidence: true,
+    purchaseFitReport: makeDemoPurchaseFit(68, true, "atlas-expansao"),
+    qualificationStatus: "READY",
     apiScore: 58,
     waapScore: 64,
     guardicoreScore: 90,
@@ -131,6 +259,14 @@ export const demoCompanies: Company[] = [
       "Instituição fictícia com portal de alunos e processo seletivo digital.",
     solution: "WAAP",
     score: 76,
+    opportunityScore: 71,
+    confidenceScore: 74,
+    digitalExposureScore: 69,
+    purchaseFitScore: 62,
+    purchaseFitVersion: PURCHASE_FIT_VERSION,
+    hasFinancialEvidence: true,
+    purchaseFitReport: makeDemoPurchaseFit(62, true, "horizonte-portal"),
+    qualificationStatus: "READY",
     apiScore: 68,
     waapScore: 86,
     guardicoreScore: 55,
@@ -181,6 +317,14 @@ export const demoCompanies: Company[] = [
     description: "Organização fictícia com baixa aderência atual.",
     solution: "WAAP",
     score: 44,
+    opportunityScore: 42,
+    confidenceScore: 51,
+    digitalExposureScore: 38,
+    purchaseFitScore: 34,
+    purchaseFitVersion: PURCHASE_FIT_VERSION,
+    hasFinancialEvidence: false,
+    purchaseFitReport: makeDemoPurchaseFit(34, false, "verde-site"),
+    qualificationStatus: "NEEDS_RESEARCH",
     apiScore: 32,
     waapScore: 51,
     guardicoreScore: 29,

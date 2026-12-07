@@ -93,6 +93,8 @@ export async function buildDailyLeadQueue(
       analysisMetadata: companies.analysisMetadata,
       opportunityScore: opportunityScores.opportunityScore,
       confidenceScore: opportunityScores.confidenceScore,
+      purchaseFitScore: opportunityScores.purchaseFitScore,
+      hasFinancialEvidence: opportunityScores.hasFinancialEvidence,
       recommendedSolution: companies.suggestedSolution,
       whyNow: sdrIntelligence.whyNow,
     })
@@ -118,6 +120,13 @@ export async function buildDailyLeadQueue(
   const verticalCounts = new Map<string, number>();
   const selected = candidates
     .filter(isEligibleQueueCompany)
+    .filter(
+      (candidate) =>
+        candidate.purchaseFitScore !== null &&
+        candidate.purchaseFitScore !== undefined &&
+        candidate.purchaseFitScore >= 50 &&
+        candidate.hasFinancialEvidence === true,
+    )
     .filter((candidate) => {
       const key = candidate.verticalId ?? "unclassified";
       const count = verticalCounts.get(key) ?? 0;

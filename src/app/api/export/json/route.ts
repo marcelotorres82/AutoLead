@@ -15,13 +15,32 @@ export async function GET(request: Request) {
         listPersonas(),
         listResearchRuns(500),
       ]);
+  const url = new URL(request.url);
   const selectedIds = new Set(
-    new URL(request.url).searchParams.get("ids")?.split(",").slice(0, 100) ??
-      [],
+    url.searchParams.get("ids")?.split(",").filter(Boolean).slice(0, 100) ?? [],
   );
-  const companyList = selectedIds.size
+  const q = url.searchParams.get("q")?.trim().toLowerCase() ?? "";
+  const vertical = url.searchParams.get("vertical")?.trim() ?? "";
+  const solution = url.searchParams.get("solution")?.trim() ?? "";
+  const status = url.searchParams.get("status")?.trim() ?? "";
+  const minIcp = Number(url.searchParams.get("minIcp") ?? "0") || 0;
+
+  let companyList = selectedIds.size
     ? allCompanies.filter((company) => selectedIds.has(company.id))
     : allCompanies;
+  companyList = companyList.filter((c) => {
+    if (
+      q &&
+      !c.name.toLowerCase().includes(q) &&
+      !c.domain.toLowerCase().includes(q)
+    )
+      return false;
+    if (vertical && vertical !== "Todas" && c.vertical !== vertical) return false;
+    if (solution && solution !== "Todas" && c.solution !== solution) return false;
+    if (status && status !== "Todos" && c.status !== status) return false;
+    if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
+    return true;
+  });
   return NextResponse.json(
     {
       schemaVersion: "2.0",

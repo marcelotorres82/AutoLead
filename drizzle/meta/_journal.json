@@ -43,6 +43,13 @@
       "when": 1787436000000,
       "tag": "0005_seed_scoring_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796580000000,
+      "tag": "0006_atlas_command_center",
+      "breakpoints": true
     }
   ]
 }

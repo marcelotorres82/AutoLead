@@ -49,6 +49,11 @@ import {
   passesEvidenceGate,
   recommendedSolutionFromScores,
 } from "@/lib/evidence-intelligence";
+import {
+  calculatePurchaseFitScore,
+  purchaseFitReportSchema,
+  type PurchaseFitReport,
+} from "@/lib/purchase-fit";
 import { SDRIntelligenceEngine } from "@/lib/prospect-pipeline";
 import { env } from "@/lib/env";
 import type { SearchResult } from "@/lib/providers/types";
@@ -283,12 +288,24 @@ export async function listCompanies(): Promise<Company[]> {
       digitalExposureScore: evidenceFirst?.digitalExposureScore ?? 0,
       confidenceScore: evidenceFirst?.confidenceScore ?? 0,
       opportunityScore: evidenceFirst?.opportunityScore ?? company.score,
+      purchaseFitScore: evidenceFirst?.purchaseFitScore ?? null,
+      purchaseFitVersion: evidenceFirst?.purchaseFitVersion ?? undefined,
+      hasFinancialEvidence: evidenceFirst?.hasFinancialEvidence ?? undefined,
+      purchaseFitReport: evidenceFirst?.purchaseFitBreakdown
+        ? (purchaseFitReportSchema
+            .safeParse(evidenceFirst.purchaseFitBreakdown)
+            .data as PurchaseFitReport | undefined)
+        : undefined,
       scoringProfileVersion:
         evidenceFirst?.scoringProfileVersion ?? "default-v1",
       qualification: metadata.qualification,
       qualificationStatus:
         company.qualificationStatus === "READY" &&
-        isCurrentQualification(metadata.qualification)
+        isCurrentQualification(metadata.qualification) &&
+        (evidenceFirst?.purchaseFitScore === null ||
+          evidenceFirst?.purchaseFitScore === undefined ||
+          (evidenceFirst.purchaseFitScore >= 50 &&
+            evidenceFirst.hasFinancialEvidence === true))
           ? "READY"
           : "NEEDS_RESEARCH",
       websiteSnapshots: websiteFetches.slice(0, 12).map((snapshot, index) => {
@@ -343,8 +360,16 @@ export type TelegramCompanySummary = {
   id: string;
   name: string;
   vertical: string;
+  subsegment?: string;
   score: number;
+  purchaseFitScore?: number | null;
+  opportunityScore?: number;
+  confidenceScore?: number;
   solution: string;
+  recommendation?: string;
+  qualificationStatus?: string;
+  sourceUrl?: string;
+  discoveredAt?: string;
 };
 
 export async function listCompanySummaries(
@@ -352,6 +377,7 @@ export async function listCompanySummaries(
     limit?: number;
     verticalNames?: string[];
     runId?: string;
+    onlyEligible?: boolean;
   } = {},
 ): Promise<TelegramCompanySummary[]> {
   const db = getDb();
@@ -360,28 +386,53 @@ export async function listCompanySummaries(
   if (options.verticalNames?.length)
     filters.push(inArray(verticals.name, options.verticalNames));
   if (options.runId) filters.push(eq(companies.originRunId, options.runId));
+  if (options.onlyEligible)
+    filters.push(eq(companies.qualificationStatus, "READY"));
 
   const rows = await db
     .select({
       id: companies.id,
       name: companies.name,
       vertical: verticals.name,
+      subsegment: companies.subsegment,
       score: companies.score,
       solution: companies.suggestedSolution,
+      recommendation: companies.recommendation,
+      qualificationStatus: companies.qualificationStatus,
+      discoveredAt: companies.discoveredAt,
+      purchaseFitScore: opportunityScores.purchaseFitScore,
+      opportunityScore: opportunityScores.opportunityScore,
+      confidenceScore: opportunityScores.confidenceScore,
     })
     .from(companies)
     .leftJoin(verticals, eq(companies.verticalId, verticals.id))
+    .leftJoin(opportunityScores, eq(opportunityScores.companyId, companies.id))
     .where(and(...filters))
     .orderBy(desc(companies.discoveredAt), desc(companies.score))
     .limit(limit);
 
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    vertical: row.vertical ?? "Other Media",
-    score: row.score,
-    solution: row.solution ?? "WAAP",
-  }));
+  return rows
+    .filter((row) =>
+      options.onlyEligible
+        ? row.purchaseFitScore !== null &&
+          row.purchaseFitScore !== undefined &&
+          row.purchaseFitScore >= 50
+        : true,
+    )
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      vertical: row.vertical ?? "Other Media",
+      subsegment: row.subsegment ?? undefined,
+      score: row.score,
+      purchaseFitScore: row.purchaseFitScore ?? null,
+      opportunityScore: row.opportunityScore ?? row.score,
+      confidenceScore: row.confidenceScore ?? 0,
+      solution: row.solution ?? "WAAP",
+      recommendation: row.recommendation ?? undefined,
+      qualificationStatus: row.qualificationStatus,
+      discoveredAt: dateInSaoPaulo(row.discoveredAt),
+    }));
 }
 
 export async function persistAnalyzedCompanies(
@@ -598,6 +649,12 @@ export async function persistAnalyzedCompanies(
       evidenceRecords,
       recommendedSolution,
     );
+    const purchaseFit = calculatePurchaseFitScore({
+      vertical: candidate.vertical,
+      recommendedSolution,
+      evidence: evidenceRecords,
+      technicalSignals: companySignals,
+    });
     const [inserted] = await db
       .insert(companies)
       .values({
@@ -623,7 +680,9 @@ export async function persistAnalyzedCompanies(
         recommendation: candidate.recommendation,
         status: "Nova",
         qualificationStatus:
-          qualification.qualified && gate.passed ? "READY" : "NEEDS_RESEARCH",
+          qualification.qualified && gate.passed && purchaseFit.eligible
+            ? "READY"
+            : "NEEDS_RESEARCH",
         possibleDuplicate: duplicate.possible,
         demo: false,
         analysisMetadata: metadata,
@@ -677,7 +736,11 @@ export async function persistAnalyzedCompanies(
       evidenceCount: evidenceScores.evidenceCount,
       independentSourceCount: evidenceScores.independentSourceCount,
       algorithmVersion: evidenceScores.algorithmVersion,
-      breakdown: { gate: gate.reasons },
+      purchaseFitScore: purchaseFit.score,
+      purchaseFitVersion: purchaseFit.version,
+      hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
+      purchaseFitBreakdown: purchaseFit,
+      breakdown: { gate: gate.reasons, purchaseFitReasons: purchaseFit.reasons },
     });
 
     if (companySignals.length)

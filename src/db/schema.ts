@@ -386,6 +386,10 @@ export const opportunityScores = pgTable(
     scoringProfileVersion: text("scoring_profile_version")
       .notNull()
       .default("default-v1"),
+    purchaseFitScore: integer("purchase_fit_score"),
+    purchaseFitVersion: text("purchase_fit_version"),
+    hasFinancialEvidence: boolean("has_financial_evidence"),
+    purchaseFitBreakdown: jsonb("purchase_fit_breakdown"),
     breakdown: jsonb("breakdown").notNull(),
     ...timestamps,
   },
@@ -638,4 +642,167 @@ export const auditLogs = pgTable(
     ...timestamps,
   },
   (t) => [index("audit_date_idx").on(t.createdAt)],
+);
+
+export const intelligenceEvents = pgTable(
+  "intelligence_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    eventType: text("event_type").notNull(), // CYBER_INCIDENT | RFP | BUYING_SIGNAL
+    dedupeKey: text("dedupe_key").notNull(),
+    companyId: uuid("company_id").references(() => companies.id, {
+      onDelete: "set null",
+    }),
+    organizationName: text("organization_name").notNull(),
+    organizationDomain: text("organization_domain"),
+    vertical: text("vertical"),
+    subsegment: text("subsegment"),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    sourceName: text("source_name").notNull(),
+    sourceUrl: text("source_url").notNull(),
+    officialId: text("official_id"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }),
+    deadlineAt: timestamp("deadline_at", { withTimezone: true }),
+    collectedAt: timestamp("collected_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastVerifiedAt: timestamp("last_verified_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    verificationStatus: text("verification_status")
+      .notNull()
+      .default("UNVERIFIED"), // VERIFIED | ALLEGED | UNVERIFIED | OPEN | CLOSED | EXPIRED
+    relevanceScore: integer("relevance_score").notNull().default(0),
+    recommendedSolution: solutionEnum("recommended_solution"),
+    estimatedValue: numeric("estimated_value", { precision: 16, scale: 2 }),
+    metadata: jsonb("metadata"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("intelligence_events_dedupe_uq").on(t.dedupeKey),
+    index("intelligence_events_type_idx").on(t.eventType, t.collectedAt),
+    index("intelligence_events_company_idx").on(t.companyId),
+    index("intelligence_events_deadline_idx").on(t.deadlineAt),
+  ],
+);
+
+export const agentControls = pgTable("agent_controls", {
+  agentName: text("agent_name").primaryKey(),
+  paused: boolean("paused").notNull().default(false),
+  scheduleCron: text("schedule_cron"),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+  nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+  lastStatus: text("last_status").notNull().default("idle"),
+  lastError: text("last_error"),
+  lastDurationMs: integer("last_duration_ms"),
+  lastResultCount: integer("last_result_count").default(0),
+  dailySearchQuota: integer("daily_search_quota").notNull().default(48),
+  dailyAiQuota: integer("daily_ai_quota").notNull().default(12),
+  monthlyBudgetUsd: numeric("monthly_budget_usd", {
+    precision: 10,
+    scale: 2,
+  })
+    .notNull()
+    .default("25.00"),
+  metadata: jsonb("metadata"),
+  ...timestamps,
+});
+
+export const agentTasks = pgTable(
+  "agent_tasks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agentName: text("agent_name").notNull(),
+    taskType: text("task_type").notNull(),
+    status: text("status").notNull().default("QUEUED"), // QUEUED | RUNNING | COMPLETED | FAILED | PAUSED | CANCELLED
+    priority: integer("priority").notNull().default(5),
+    idempotencyKey: text("idempotency_key").notNull(),
+    dryRun: boolean("dry_run").notNull().default(false),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    leaseOwner: text("lease_owner"),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    checkpoint: jsonb("checkpoint"),
+    input: jsonb("input"),
+    output: jsonb("output"),
+    searchCount: integer("search_count").notNull().default(0),
+    aiCallCount: integer("ai_call_count").notNull().default(0),
+    estimatedCost: numeric("estimated_cost", {
+      precision: 12,
+      scale: 6,
+    })
+      .notNull()
+      .default("0"),
+    durationMs: integer("duration_ms"),
+    errorMessage: text("error_message"),
+    scheduledFor: timestamp("scheduled_for", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("agent_tasks_idempotency_uq").on(t.idempotencyKey),
+    index("agent_tasks_agent_status_idx").on(t.agentName, t.status),
+    index("agent_tasks_scheduled_idx").on(t.scheduledFor),
+  ],
+);
+
+export const companyFeedback = pgTable(
+  "company_feedback",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    rating: text("rating").notNull(), // GOOD_FIT | FALSE_POSITIVE | REJECT | APPROVE
+    reason: text("reason"),
+    source: text("source").notNull().default("WEB"), // WEB | TELEGRAM
+    actor: text("actor").notNull().default("admin"),
+    ...timestamps,
+  },
+  (t) => [
+    index("company_feedback_company_idx").on(t.companyId, t.createdAt),
+    index("company_feedback_rating_idx").on(t.rating),
+  ],
+);
+
+export const telegramNotifications = pgTable(
+  "telegram_notifications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    dedupeKey: text("dedupe_key").notNull(),
+    chatId: text("chat_id").notNull(),
+    category: text("category").notNull(), // DAILY_DIGEST | VERIFIED_ALERT | RFP_ALERT | INCIDENT_ALERT | MANUAL_TEST
+    payload: jsonb("payload"),
+    status: text("status").notNull().default("PENDING"), // PENDING | SENT | FAILED
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("telegram_notifications_dedupe_uq").on(t.dedupeKey),
+    index("telegram_notifications_status_idx").on(t.status, t.createdAt),
+  ],
+);
+
+export const engineeringBacklog = pgTable(
+  "engineering_backlog",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    category: text("category").notNull().default("reliability"),
+    severity: text("severity").notNull().default("medium"),
+    status: text("status").notNull().default("OPEN"), // OPEN | IN_REVIEW | PR_OPEN | APPROVED | DONE
+    sourceError: text("source_error"),
+    prUrl: text("pr_url"),
+    ciStatus: text("ci_status"),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (t) => [index("engineering_backlog_status_idx").on(t.status, t.createdAt)],
 );
