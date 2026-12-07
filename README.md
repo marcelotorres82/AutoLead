@@ -1,6 +1,15 @@
-# Prospect Radar
+# Atlas Command Center · AutoLead (Prospect Radar)
 
-Aplicação web single-user para pesquisar, triar e priorizar empresas antes da prospecção comercial. O produto separa fatos confirmados, sinais comerciais e hipóteses; não integra nem automatiza LinkedIn, Sales Navigator, Salesforce, SalesLoft ou Lusha.
+Plataforma semi-autônoma e multiagente de inteligência comercial para pesquisar, monitorar incidentes públicos, acompanhar RFPs oficiais, qualificar contas com **Purchase Fit Score (ICP >= 50)** e priorizar prospecção consultiva com evidências verificáveis. O produto separa fatos confirmados, sinais comerciais e hipóteses; não integra nem automatiza LinkedIn, Sales Navigator, Salesforce, SalesLoft ou Lusha.
+
+> **Operação Atlas Command Center:** consulte o guia completo em [docs/atlas-operations.md](docs/atlas-operations.md) para comandos copy/paste de local, staging, produção, agendador externo (`/api/cron/atlas-dispatcher`), quotas, Telegram (IRIS), rollback e aprovação de PR.
+
+## Novidades do Atlas Command Center v2
+
+- **Dashboard responsivo (dark padrão `#090e19` / light opcional):** KPIs clicáveis com denominadores, gráficos Recharts interativos com drill-down, funil comercial, métricas de precisão humana, duplicação, cobertura das 9 verticais canônicas e custo por oportunidade.
+- **Purchase Fit Score (ICP 0–100, mínimo 50):** rubrica determinística em 5 componentes (`capacidade financeira 30`, `porte/complexidade 20`, `maturidade tecnológica 15`, `aderência técnica 20`, `investimento em TI 15`), exigindo evidência financeira confiável além do evidence gate original (`opportunity >= 65`, `confidence >= 70`, `>= 3` evidências e 1 FACT verificado).
+- **Arquitetura multiagente persistente:** `ATLAS`, `ARGUS`, `SENTINEL` (Cyber Intel), `HUNTER` (RFP/PNCP), `ORACLE`, `IRIS` (Telegram), `HEPHAESTUS` (backlog isolado) e `AEGIS/HERMES` (custos, quotas e saúde), com locks/leases, dry-run, pausa global/individual e auditoria.
+- **Telegram evoluído (IRIS):** preserva todos os comandos existentes e acrescenta `/status`, `/radar`, `/rfp`, `/incidentes`, `/pause`, `/resume` e `/feedback`, com deduplicação e bloqueio explícito de comandos de shell/SQL/deploy.
 
 ## Arquitetura e stack
 

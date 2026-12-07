@@ -16,7 +16,7 @@ export function SettingsControls({
   databaseConfigured: boolean;
   telegramConfigured: boolean;
 }) {
-  const { resolvedTheme, setTheme } = useTheme();
+  const { setTheme } = useTheme();
   const [dailySearchQuota, setDailySearchQuota] = useState<number>(
     GLOBAL_DEFAULT_LIMITS.dailySearchQuota,
   );
@@ -157,7 +157,7 @@ export function SettingsControls({
               <Button
                 type="button"
                 size="sm"
-                variant={resolvedTheme === "dark" ? "default" : "outline"}
+                variant="outline"
                 onClick={() => setTheme("dark")}
               >
                 <Moon className="size-4" />
@@ -166,7 +166,7 @@ export function SettingsControls({
               <Button
                 type="button"
                 size="sm"
-                variant={resolvedTheme === "light" ? "default" : "outline"}
+                variant="outline"
                 onClick={() => setTheme("light")}
               >
                 <Sun className="size-4" />
