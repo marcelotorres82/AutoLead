@@ -12,10 +12,6 @@ const nextConfig: NextConfig = {
           destination: "/api/workflow-runtime/flow",
         },
         {
-          source: "/\\.well-known/workflow/v1/step",
-          destination: "/api/workflow-runtime/step",
-        },
-        {
           source: "/\\.well-known/workflow/v1/webhook/:token",
           destination: "/api/workflow-runtime/webhook/:token",
         },

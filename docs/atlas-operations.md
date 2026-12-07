@@ -18,7 +18,7 @@ Sem chaves em `.env.local`, a aplicação sobe em **modo demonstração** (`demo
 
 ## 2. Quality Gates (antes de qualquer PR)
 
-> **Atenção:** nunca rode `npm run build` apontando para o banco de produção — o script executa `scripts/run-migrate.ts`. Use `npm run build:check` para validar o build Next.js sem rodar migrations.
+> `npm run build` gera o artefato Next.js e não executa migrations. Rode migrations separadamente, de forma explícita e somente após validar o ambiente de destino.
 
 ```bash
 npm run lint
