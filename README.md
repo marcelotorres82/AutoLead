@@ -146,15 +146,15 @@ npm run test:e2e
 npm run build
 ```
 
-Os testes unitários cobrem domínio/nome, score, duplicidade, schema da IA, cron, CSV/injection, backup, metas e Lusha. Playwright cobre login, painel, pesquisa/filtros, status, persona e exportação.
+`npm run build` não executa migrations. Rode `npm run db:migrate` e `npm run db:seed` explicitamente apenas no banco de desenvolvimento/staging apropriado. Os testes unitários cobrem domínio/nome, score, duplicidade, schema da IA, cron, CSV/injection, backup, metas e Lusha. Playwright cobre login, painel, pesquisa/filtros, status, persona e exportação.
 
 ## Deploy na Vercel
 
 1. Envie o repositório a um provedor Git e importe-o na Vercel.
-2. Instale Neon e Blob pelo Marketplace e configure todas as variáveis para Preview e Production.
-3. Rode migrations contra o banco de produção de forma controlada: `npm run db:migrate`; depois `npm run db:seed`.
-4. Faça deploy de preview e valide login, exportação, pesquisa e backup.
-5. Confirme `CRON_SECRET` e o Cron em Project Settings; promova o mesmo artefato para produção.
+2. Instale Neon e Blob pelo Marketplace e configure Preview para usar um banco Neon isolado de staging.
+3. Execute `npm run db:migrate` e `npm run db:seed` explicitamente contra esse banco de staging.
+4. Faça deploy de Preview e valide login, exportação, pesquisa e backup.
+5. Após aprovação, aplique as migrations no banco de produção em janela controlada e promova o artefato validado. O build da Vercel não executa migrations automaticamente.
 
 CLI opcional:
 
