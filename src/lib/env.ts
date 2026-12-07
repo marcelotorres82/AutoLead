@@ -38,8 +38,17 @@ const envSchema = z.object({
   APP_URL: z.string().url().optional(),
   NEXT_PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
 });
+export function resolveDatabaseUrl(
+  atlasPreviewUrl?: string,
+  databaseUrl?: string,
+) {
+  return atlasPreviewUrl?.trim() || databaseUrl?.trim() || undefined;
+}
 export const env = envSchema.parse({
-  DATABASE_URL: process.env.DATABASE_URL?.trim() || undefined,
+  DATABASE_URL: resolveDatabaseUrl(
+    process.env.ATLAS_PREVIEW_DATABASE_URL,
+    process.env.DATABASE_URL,
+  ),
   EXA_API_KEY: process.env.EXA_API_KEY?.trim() || undefined,
   GEMINI_API_KEY: process.env.GEMINI_API_KEY?.trim() || undefined,
   GEMINI_MODEL: process.env.GEMINI_MODEL?.trim() || undefined,
