@@ -1,13 +1,20 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { companies } from "@/db/schema";
+import { companies, opportunityScores, verticals } from "@/db/schema";
 import { env } from "@/lib/env";
+import {
+  buildEvidenceRecord,
+  calculateEvidenceFirstScores,
+  passesEvidenceGate,
+  recommendedSolutionFromScores,
+} from "@/lib/evidence-intelligence";
 import {
   qualifyCompany,
   defaultPrecisionPolicy,
   type QualificationReport,
 } from "@/lib/high-precision";
+import { calculatePurchaseFitScore } from "@/lib/purchase-fit";
 import { ExaSearchProvider } from "@/lib/providers/exa";
 import { GeminiAiProvider } from "@/lib/providers/gemini";
 import { sanitizeSearchResult } from "@/lib/external-content";
@@ -67,14 +74,88 @@ export async function refreshCompanyQualification(companyId: string) {
     sources,
     policy,
   });
+  const [verticalRow] = company.verticalId
+    ? await db
+        .select({ name: verticals.name })
+        .from(verticals)
+        .where(eq(verticals.id, company.verticalId))
+        .limit(1)
+    : [];
+  const sourceByUrl = new Map(sources.map((s) => [s.url, s]));
+  const evidenceRecords = (match?.evidence ?? [])
+    .filter((item) => sourceByUrl.has(item.sourceUrl))
+    .map((item) =>
+      buildEvidenceRecord({
+        claim: item.quote ?? item.content,
+        kind: item.kind,
+        result: sourceByUrl.get(item.sourceUrl)!,
+        companyDomain: company.domain ?? undefined,
+      }),
+    );
+  const evidenceScores = calculateEvidenceFirstScores(evidenceRecords, []);
+  const recommendedSolution = recommendedSolutionFromScores(evidenceScores);
+  const gate = passesEvidenceGate(
+    evidenceScores,
+    evidenceRecords,
+    recommendedSolution,
+  );
+  const purchaseFit = calculatePurchaseFitScore({
+    vertical: verticalRow?.name,
+    recommendedSolution,
+    evidence: evidenceRecords,
+  });
   await db
     .update(companies)
     .set({
       analysisMetadata: { ...metadata, qualification },
       score: qualification.score,
-      qualificationStatus: qualification.qualified ? "READY" : "NEEDS_RESEARCH",
+      qualificationStatus:
+        qualification.qualified && gate.passed && purchaseFit.eligible
+          ? "READY"
+          : "NEEDS_RESEARCH",
       updatedAt: new Date(),
     })
     .where(eq(companies.id, companyId));
-  return qualification;
+  await db
+    .insert(opportunityScores)
+    .values({
+      companyId,
+      digitalExposureScore: evidenceScores.digitalExposureScore,
+      waapScore: evidenceScores.waapScore,
+      apiSecurityScore: evidenceScores.apiSecurityScore,
+      guardicoreScore: evidenceScores.guardicoreScore,
+      confidenceScore: evidenceScores.confidenceScore,
+      opportunityScore: evidenceScores.opportunityScore,
+      evidenceCount: evidenceScores.evidenceCount,
+      independentSourceCount: evidenceScores.independentSourceCount,
+      algorithmVersion: evidenceScores.algorithmVersion,
+      purchaseFitScore: purchaseFit.score,
+      purchaseFitVersion: purchaseFit.version,
+      hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
+      purchaseFitBreakdown: purchaseFit,
+      breakdown: { gate: gate.reasons, purchaseFitReasons: purchaseFit.reasons },
+    })
+    .onConflictDoUpdate({
+      target: opportunityScores.companyId,
+      set: {
+        digitalExposureScore: evidenceScores.digitalExposureScore,
+        waapScore: evidenceScores.waapScore,
+        apiSecurityScore: evidenceScores.apiSecurityScore,
+        guardicoreScore: evidenceScores.guardicoreScore,
+        confidenceScore: evidenceScores.confidenceScore,
+        opportunityScore: evidenceScores.opportunityScore,
+        evidenceCount: evidenceScores.evidenceCount,
+        independentSourceCount: evidenceScores.independentSourceCount,
+        purchaseFitScore: purchaseFit.score,
+        purchaseFitVersion: purchaseFit.version,
+        hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
+        purchaseFitBreakdown: purchaseFit,
+        breakdown: {
+          gate: gate.reasons,
+          purchaseFitReasons: purchaseFit.reasons,
+        },
+        updatedAt: new Date(),
+      },
+    });
+  return { qualification, purchaseFit };
 }

@@ -8,20 +8,64 @@ export async function GET(request: Request) {
   if (!(await getSession()))
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
   const allCompanies = demoMode ? demoCompanies : await listCompanies();
+  const url = new URL(request.url);
   const selectedIds = new Set(
-    new URL(request.url).searchParams.get("ids")?.split(",").slice(0, 100) ??
-      [],
+    url.searchParams.get("ids")?.split(",").filter(Boolean).slice(0, 100) ?? [],
   );
-  const companyList = selectedIds.size
+  const q = url.searchParams.get("q")?.trim().toLowerCase() ?? "";
+  const vertical = url.searchParams.get("vertical")?.trim() ?? "";
+  const subsegment = url.searchParams.get("subsegment")?.trim() ?? "";
+  const solution = url.searchParams.get("solution")?.trim() ?? "";
+  const status = url.searchParams.get("status")?.trim() ?? "";
+  const state = url.searchParams.get("state")?.trim() ?? "";
+  const minIcp = Number(url.searchParams.get("minIcp") ?? "0") || 0;
+  const minOpportunity = Number(url.searchParams.get("minOpportunity") ?? "0") || 0;
+  const minConfidence = Number(url.searchParams.get("minConfidence") ?? "0") || 0;
+
+  let companyList = selectedIds.size
     ? allCompanies.filter((company) => selectedIds.has(company.id))
     : allCompanies;
+
+  companyList = companyList.filter((c) => {
+    if (
+      q &&
+      !c.name.toLowerCase().includes(q) &&
+      !c.domain.toLowerCase().includes(q)
+    )
+      return false;
+    if (vertical && vertical !== "Todas" && c.vertical !== vertical) return false;
+    if (subsegment && subsegment !== "Todas" && c.subsegment !== subsegment)
+      return false;
+    if (solution && solution !== "Todas" && c.solution !== solution) return false;
+    if (status && status !== "Todos" && c.status !== status) return false;
+    if (state && state !== "Todos" && c.state !== state) return false;
+    if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
+    if (minOpportunity > 0 && (c.opportunityScore ?? c.score) < minOpportunity)
+      return false;
+    if (minConfidence > 0 && (c.confidenceScore ?? 0) < minConfidence)
+      return false;
+    return true;
+  });
+
   const csv = generateCsv(
     companyList.map((c) => ({
       nome: c.name,
       dominio: c.domain,
       linkedin: c.linkedinUrl ?? "",
       vertical: c.vertical,
+      subvertical: c.subsegment,
+      estado: c.state,
       solucao: c.solution,
+      icp_purchase_fit:
+        c.purchaseFitScore !== null && c.purchaseFitScore !== undefined
+          ? c.purchaseFitScore
+          : "Pendente",
+      evidencia_financeira:
+        c.hasFinancialEvidence === true
+          ? "Sim"
+          : c.hasFinancialEvidence === false
+            ? "Não"
+            : "Pendente",
       score: c.score,
       opportunity: c.opportunityScore ?? c.score,
       confidence: c.confidenceScore ?? 0,
