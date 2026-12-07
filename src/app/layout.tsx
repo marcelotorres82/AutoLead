@@ -8,9 +8,12 @@ import { ThemeProvider } from "@/components/theme-provider";
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 export const metadata: Metadata = {
-  title: { default: "Prospect Radar", template: "%s | Prospect Radar" },
+  title: {
+    default: "Atlas Command Center · AutoLead",
+    template: "%s | Atlas Command Center",
+  },
   description:
-    "Pesquisa, triagem e priorização de empresas para prospecção comercial.",
+    "Plataforma multiagente de inteligência comercial, monitoramento cibernético, RFPs e qualificação ICP.",
 };
 export default function RootLayout({
   children,

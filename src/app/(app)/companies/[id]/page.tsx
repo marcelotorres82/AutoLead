@@ -11,6 +11,8 @@ import {
   Radio,
   RefreshCw,
   ShieldCheck,
+  ThumbsDown,
+  ThumbsUp,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDemoStore } from "@/components/demo-store";
@@ -24,7 +26,32 @@ export default function CompanyDetail() {
   const { id } = useParams<{ id: string }>();
   const { companies, updateStatus } = useDemoStore();
   const [researching, setResearching] = useState(false);
+  const [feedbackPending, setFeedbackPending] = useState(false);
+  const [feedbackNote, setFeedbackNote] = useState("");
   const c = companies.find((item) => item.id === id);
+
+  async function submitFeedback(
+    rating: "GOOD_FIT" | "FALSE_POSITIVE" | "REJECT" | "APPROVE",
+  ) {
+    if (!c) return;
+    setFeedbackPending(true);
+    try {
+      const response = await fetch(`/api/companies/${c.id}/feedback`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rating, reason: feedbackNote.trim() || undefined }),
+      });
+      if (!response.ok) throw new Error("Não foi possível registrar feedback");
+      toast.success("Feedback humano registrado nas métricas de precisão");
+      setFeedbackNote("");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Falha ao salvar feedback",
+      );
+    } finally {
+      setFeedbackPending(false);
+    }
+  }
   if (!c)
     return (
       <div className="rounded-xl border border-dashed p-12 text-center">
@@ -402,7 +429,147 @@ export default function CompanyDetail() {
             </CardContent>
           </Card>
         </div>
-        <aside>
+        <aside className="space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span>ICP (Purchase Fit)</span>
+                <span
+                  className={`text-3xl font-bold ${
+                    c.purchaseFitScore !== null &&
+                    c.purchaseFitScore !== undefined &&
+                    c.purchaseFitScore >= 50 &&
+                    c.hasFinancialEvidence
+                      ? "text-emerald-500"
+                      : "text-amber-500"
+                  }`}
+                >
+                  {c.purchaseFitScore !== null &&
+                  c.purchaseFitScore !== undefined
+                    ? c.purchaseFitScore
+                    : "Pendente"}
+                </span>
+              </CardTitle>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Mínimo obrigatório: 50 + evidência financeira verificável. Não
+                representa probabilidade de compra.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {c.purchaseFitReport ? (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    <Badge
+                      className={
+                        c.purchaseFitReport.eligible
+                          ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "border-amber-400/40 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                      }
+                    >
+                      {c.purchaseFitReport.eligible
+                        ? "Elegível (ICP OK)"
+                        : "Fila de revisão"}
+                    </Badge>
+                    <Badge>
+                      {c.purchaseFitReport.hasFinancialEvidence
+                        ? "Evidência financeira OK"
+                        : "Sem evidência financeira"}
+                    </Badge>
+                    <Badge>{c.purchaseFitReport.version}</Badge>
+                  </div>
+                  {(
+                    [
+                      ["Capacidade financeira", "financialCapacity"],
+                      ["Porte e complexidade", "sizeComplexity"],
+                      ["Maturidade tecnológica", "techMaturity"],
+                      ["Aderência técnica", "technicalFit"],
+                      ["Investimento em TI", "techInvestment"],
+                    ] as const
+                  ).map(([label, key]) => {
+                    const comp = c.purchaseFitReport!.components[key];
+                    return (
+                      <div key={key} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span>{label}</span>
+                          <strong>
+                            {comp.score}/{comp.maxScore}
+                          </strong>
+                        </div>
+                        <div className="h-1.5 rounded bg-slate-200 dark:bg-[#090e19]">
+                          <div
+                            className="h-full rounded bg-[#38bdf8]"
+                            style={{
+                              width: `${(comp.score / comp.maxScore) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        {comp.evidence.length ? (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {comp.evidence[0].claim.slice(0, 110)}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Sem evidência (0 pts)
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {c.purchaseFitReport.reasons.length ? (
+                    <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                      {c.purchaseFitReport.reasons.map((r) => (
+                        <p key={r}>• {r}</p>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Registro legado sem avaliação ICP. Execute a requalificação
+                  pelo agente ORACLE ou clique em Research Again.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm">Feedback humano (precisão)</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <input
+                type="text"
+                aria-label="Motivo do feedback"
+                placeholder="Motivo opcional (ex: orçamento confirmado, fora de perfil)"
+                value={feedbackNote}
+                onChange={(e) => setFeedbackNote(e.target.value)}
+                className="w-full rounded-lg border border-[#d5dfec] bg-white px-3 py-2 text-xs dark:border-[#26364a] dark:bg-[#090e19]"
+              />
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="flex-1"
+                  disabled={feedbackPending}
+                  onClick={() => void submitFeedback("GOOD_FIT")}
+                >
+                  <ThumbsUp className="size-3.5 text-emerald-500" />
+                  Bom fit
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="flex-1"
+                  disabled={feedbackPending}
+                  onClick={() => void submitFeedback("FALSE_POSITIVE")}
+                >
+                  <ThumbsDown className="size-3.5 text-red-500" />
+                  Falso positivo
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center justify-between">
