@@ -78,6 +78,7 @@ describe("Google OAuth 2.0 & Authorization Policy", () => {
   it("usa a URL específica do deployment em callbacks do Vercel Preview", () => {
     vi.stubEnv("VERCEL_ENV", "preview");
     vi.stubEnv("VERCEL_URL", "prospect-radar-preview.vercel.app");
+    vi.stubEnv("VERCEL_BRANCH_URL", "prospect-radar-git-feature.vercel.app");
     vi.stubEnv("APP_URL", "https://prospect-radar-mu.vercel.app");
 
     expect(
@@ -85,7 +86,7 @@ describe("Google OAuth 2.0 & Authorization Policy", () => {
         "https://prospect-radar-preview.vercel.app/api/auth/google",
       ),
     ).toBe(
-      "https://prospect-radar-preview.vercel.app/api/auth/google/callback",
+      "https://prospect-radar-git-feature.vercel.app/api/auth/google/callback",
     );
   });
 
