@@ -1,13 +1,31 @@
+import { agentNames, type AgentName } from "@/lib/agents/registry";
+
 export type TelegramCommand =
   | { type: "help" }
   | { type: "list"; limit: number }
+  | { type: "radar"; limit: number }
+  | { type: "rfp"; limit: number }
+  | { type: "incidents"; limit: number }
+  | { type: "status" }
+  | { type: "pause"; target: AgentName | "ALL" }
+  | { type: "resume"; target: AgentName | "ALL" }
+  | {
+      type: "feedback";
+      companyQuery: string;
+      rating: "GOOD_FIT" | "FALSE_POSITIVE";
+      reason?: string;
+    }
   | { type: "verticals" }
   | { type: "vertical"; query: string; limit: number }
   | { type: "research"; query?: string }
+  | { type: "forbidden"; reason: string }
   | { type: "unknown" };
 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 30;
+
+const FORBIDDEN_CHAT_COMMAND_REGEX =
+  /^\/?(?:shell|sh|bash|cmd|powershell|exec|eval|sql|query|drop|delete|migrate|deploy|publish|merge|push|env|secrets?)\b|;\s*(?:drop|delete|alter|insert|update)\s+/i;
 
 function parseLimit(value?: string) {
   if (!value || !/^\d+$/.test(value)) return DEFAULT_LIMIT;
@@ -23,16 +41,65 @@ export function normalizeTelegramText(value: string) {
     .replace(/\s+/g, " ");
 }
 
+function resolveAgentTarget(raw?: string): AgentName | "ALL" | null {
+  if (!raw || ["all", "todos", "tudo", "geral"].includes(raw.toLowerCase())) {
+    return "ALL";
+  }
+  const upper = raw.toUpperCase().replace(/[^A-Z_]/g, "");
+  if (upper === "AEGIS" || upper === "HERMES") return "AEGIS_HERMES";
+  if (agentNames.includes(upper as AgentName)) return upper as AgentName;
+  return null;
+}
+
 export function parseTelegramCommand(text: string): TelegramCommand {
   const trimmed = text.trim();
   if (!trimmed) return { type: "unknown" };
+
+  if (FORBIDDEN_CHAT_COMMAND_REGEX.test(trimmed)) {
+    return {
+      type: "forbidden",
+      reason:
+        "Comandos de shell, SQL, deploy, merge ou leitura de segredos não são permitidos via Telegram.",
+    };
+  }
+
   const [rawCommand, ...parts] = trimmed.split(/\s+/);
   const command = rawCommand.toLowerCase().replace(/@[^\s]+$/, "");
 
   if (["/start", "/ajuda", "/help"].includes(command)) return { type: "help" };
   if (command === "/verticais") return { type: "verticals" };
+  if (command === "/status") return { type: "status" };
   if (command === "/empresas")
     return { type: "list", limit: parseLimit(parts[0]) };
+  if (command === "/radar")
+    return { type: "radar", limit: parseLimit(parts[0]) };
+  if (command === "/rfp" || command === "/rfps")
+    return { type: "rfp", limit: parseLimit(parts[0]) };
+  if (command === "/incidentes" || command === "/cyber")
+    return { type: "incidents", limit: parseLimit(parts[0]) };
+  if (command === "/pause" || command === "/pausar") {
+    const target = resolveAgentTarget(parts[0]);
+    return target ? { type: "pause", target } : { type: "unknown" };
+  }
+  if (command === "/resume" || command === "/retomar") {
+    const target = resolveAgentTarget(parts[0]);
+    return target ? { type: "resume", target } : { type: "unknown" };
+  }
+  if (command === "/feedback") {
+    const rest = parts.join(" ").trim();
+    const match = rest.match(
+      /^(.+?)\s+(positivo|bom|aprovar|ok|negativo|ruim|falso|rejeitar)(?:\s+(.+))?$/i,
+    );
+    if (!match) return { type: "unknown" };
+    const [, companyQuery, rawSentiment, reason] = match;
+    const isPositive = /^(?:positivo|bom|aprovar|ok)$/i.test(rawSentiment);
+    return {
+      type: "feedback",
+      companyQuery: companyQuery.trim(),
+      rating: isPositive ? "GOOD_FIT" : "FALSE_POSITIVE",
+      reason: reason?.trim(),
+    };
+  }
   if (command === "/vertical") {
     const possibleLimit = parts.at(-1);
     const hasLimit = Boolean(possibleLimit && /^\d+$/.test(possibleLimit));
@@ -55,6 +122,8 @@ export function parseTelegramCommand(text: string): TelegramCommand {
 
   const normalized = normalizeTelegramText(trimmed);
   if (normalized === "empresas") return { type: "list", limit: DEFAULT_LIMIT };
+  if (normalized === "status") return { type: "status" };
+  if (normalized === "radar") return { type: "radar", limit: DEFAULT_LIMIT };
   if (normalized.startsWith("empresas de "))
     return {
       type: "vertical",
