@@ -1,5 +1,6 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
+
 export function Badge({
   className,
   ...props
@@ -7,7 +8,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200",
+        "inline-flex items-center gap-1 rounded-full border border-[#d5dfec] bg-[#eef3fa] px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:border-[#26364a] dark:bg-[#16243a] dark:text-slate-200",
         className,
       )}
       {...props}

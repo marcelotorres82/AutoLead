@@ -1,27 +1,49 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #f7f9fc;
-  --foreground: #0f172a;
+  --atlas-bg: #f4f7fb;
+  --atlas-surface: #ffffff;
+  --atlas-surface-elevated: #eef3fa;
+  --atlas-border: #d5dfec;
+  --atlas-foreground: #0b1324;
+  --atlas-muted: #475569;
+  --atlas-accent: #0284c7;
+  --atlas-accent-soft: #e0f2fe;
+  --background: var(--atlas-bg);
+  --foreground: var(--atlas-foreground);
   color-scheme: light;
 }
+
 .dark {
-  --background: #020617;
-  --foreground: #e2e8f0;
+  --atlas-bg: #090e19;
+  --atlas-surface: #111c2e;
+  --atlas-surface-elevated: #16243a;
+  --atlas-border: #26364a;
+  --atlas-foreground: #e6edf7;
+  --atlas-muted: #94a3b8;
+  --atlas-accent: #38bdf8;
+  --atlas-accent-soft: rgba(56, 189, 248, 0.14);
+  --background: var(--atlas-bg);
+  --foreground: var(--atlas-foreground);
   color-scheme: dark;
 }
+
 * {
-  border-color: color-mix(in srgb, currentColor 12%, transparent);
+  border-color: var(--atlas-border);
 }
+
 html {
-  font-family: Arial, sans-serif;
+  font-family: var(--font-geist), system-ui, -apple-system, sans-serif;
   scroll-behavior: smooth;
 }
+
 body {
   margin: 0;
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--atlas-bg);
+  color: var(--atlas-foreground);
 }
+
 button,
 a,
 input,
@@ -29,16 +51,25 @@ select,
 textarea {
   outline-offset: 2px;
 }
+
 button:focus-visible,
-a:focus-visible {
-  outline: 2px solid #06b6d4;
+a:focus-visible,
+summary:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--atlas-accent);
+  outline-offset: 2px;
 }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     scroll-behavior: auto !important;
     transition: none !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
   }
 }
 
@@ -47,32 +78,32 @@ body {
   max-width: 100%;
   overflow-x: hidden;
 }
+
 main {
   overflow-wrap: anywhere;
 }
+
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
   min-height: 44px;
   min-width: 0;
 }
+
 input[type="checkbox"] {
   width: 20px;
   height: 20px;
-  accent-color: #0e7490;
+  accent-color: #38bdf8;
 }
+
 .mobile-nav {
   padding-bottom: max(8px, env(safe-area-inset-bottom));
 }
+
 .mobile-sheet {
   padding-bottom: max(24px, env(safe-area-inset-bottom));
 }
-summary:focus-visible,
-select:focus-visible,
-input:focus-visible {
-  outline: 2px solid #0e7490;
-  outline-offset: 3px;
-}
+
 @media (max-width: 767px) {
   h1 {
     letter-spacing: -0.025em;

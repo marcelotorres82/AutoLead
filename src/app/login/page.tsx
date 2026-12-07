@@ -85,15 +85,20 @@ export default function LoginPage() {
     router.refresh();
   }
   return (
-    <main className="grid min-h-screen place-items-center bg-[#071b33] p-4">
-      <Card className="w-full max-w-md">
+    <main className="grid min-h-screen place-items-center bg-[#090e19] p-4">
+      <Card className="w-full max-w-md border-[#26364a] bg-[#111c2e] text-[#e6edf7]">
         <CardHeader className="text-center">
-          <span className="mx-auto mb-3 grid size-14 place-items-center rounded-2xl bg-cyan-50 text-cyan-600">
+          <span className="mx-auto mb-3 grid size-14 place-items-center rounded-2xl border border-[#38bdf8]/30 bg-[#38bdf8]/15 text-[#38bdf8]">
             <Radar className="size-7" />
           </span>
-          <CardTitle className="text-2xl">Prospect Radar</CardTitle>
-          <p className="mt-2 text-sm text-slate-500">
-            Acesse sua central de inteligência comercial
+          <CardTitle className="text-2xl text-white">
+            Atlas Command Center
+          </CardTitle>
+          <p className="mt-1 text-xs font-medium uppercase tracking-wider text-[#38bdf8]">
+            AutoLead · Inteligência Comercial v2
+          </p>
+          <p className="mt-2 text-sm text-slate-400">
+            Acesse sua central multiagente de inteligência comercial
           </p>
         </CardHeader>
         <CardContent>
@@ -141,7 +146,7 @@ export default function LoginPage() {
             </Button>
           </form>
           {isDevelopment ? (
-            <div className="mt-5 rounded-lg bg-cyan-50 p-3 text-xs text-cyan-900">
+            <div className="mt-5 rounded-lg border border-[#38bdf8]/30 bg-[#38bdf8]/10 p-3 text-xs text-slate-200">
               <strong>Modo demonstração:</strong> use as credenciais preenchidas
               ou o login Google configurado para{" "}
               <code>marcelotorres1982@gmail.com</code>.
