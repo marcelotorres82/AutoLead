@@ -41,6 +41,7 @@ import {
   checkQuotaGuard,
   computeNextRunIso,
   GLOBAL_DEFAULT_LIMITS,
+  hasRequiredAgentIntegrations,
   type AgentName,
   type AgentOperationalStatus,
   type AgentStatusView,
@@ -57,12 +58,7 @@ function sanitizeErrorMessage(error: unknown): string {
 }
 
 function isAgentConfigured(agentName: AgentName): boolean {
-  const status = integrationStatus();
-  if (!status.database) return false;
-  const def = AGENT_DEFINITIONS[agentName];
-  if (def.requiresAi && !status.gemini) return false;
-  if (def.requiresTelegram && !status.telegram) return false;
-  return true;
+  return hasRequiredAgentIntegrations(agentName, integrationStatus());
 }
 
 export async function getGlobalUsageMetrics(): Promise<{
@@ -289,7 +285,7 @@ export async function listAgentStatuses(): Promise<{
       monthlyCostUsd: Number((monthByAgent.get(name)?.cost ?? 0).toFixed(4)),
       dailySearchesUsed: dailyByAgent.get(name)?.searches ?? 0,
       dailyAiCallsUsed: dailyByAgent.get(name)?.aiCalls ?? 0,
-      progress: activeTask ? 50 : null,
+      progress: null,
     };
   });
 
@@ -581,6 +577,11 @@ export async function runAgentTask(input: {
   const def = AGENT_DEFINITIONS[input.agentName];
   const dryRun = Boolean(input.dryRun);
   const now = new Date();
+  if (!dryRun && !isAgentConfigured(input.agentName)) {
+    throw new Error(
+      `Integrações obrigatórias para ${def.displayName} não configuradas.`,
+    );
+  }
 
   // Check pause state
   const [ctrl] = await db

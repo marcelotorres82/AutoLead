@@ -26,6 +26,7 @@ export type AgentDefinition = {
   scheduleCron: string;
   timezone: "America/Sao_Paulo";
   requiresSearch: boolean;
+  requiresExa: boolean;
   requiresAi: boolean;
   requiresTelegram: boolean;
   costBearing: boolean;
@@ -52,6 +53,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     scheduleCron: "0 18 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
+    requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
     costBearing: false,
@@ -68,6 +70,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     scheduleCron: "0 7,12 * * 1-5",
     timezone: "America/Sao_Paulo",
     requiresSearch: true,
+    requiresExa: true,
     requiresAi: true,
     requiresTelegram: false,
     costBearing: true,
@@ -84,6 +87,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     scheduleCron: "0 * * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: true,
+    requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
     costBearing: true,
@@ -100,6 +104,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     scheduleCron: "0 6 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: true,
+    requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
     costBearing: true,
@@ -113,9 +118,10 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     description:
       "Executa validação determinística de evidências, enquadramento canônico de verticais e Purchase Fit Score >= 50.",
     scheduleLabel: "Pós-coleta",
-    scheduleCron: "30 7,12 * * 1-5",
+    scheduleCron: "0 7,12 * * 1-5",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
+    requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
     costBearing: false,
@@ -132,6 +138,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     scheduleCron: "0 8 * * 1-5",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
+    requiresExa: false,
     requiresAi: false,
     requiresTelegram: true,
     costBearing: false,
@@ -148,6 +155,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     scheduleCron: "0 22 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
+    requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
     costBearing: false,
@@ -160,10 +168,11 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     role: "Segurança, Quotas & Custos",
     description:
       "Monitora orçamento mensal, quotas de busca/IA, saúde de backups, segurança e capacidade de rollback.",
-    scheduleLabel: "Contínuo / 22:00 BRT",
-    scheduleCron: "15 22 * * *",
+    scheduleLabel: "Diário 22:00 BRT",
+    scheduleCron: "0 22 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
+    requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
     costBearing: false,
@@ -171,6 +180,24 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     defaultMaxAiCallsPerRun: 0,
   },
 };
+
+export function hasRequiredAgentIntegrations(
+  agentName: AgentName,
+  integrations: {
+    database: boolean;
+    exa: boolean;
+    gemini: boolean;
+    telegram: boolean;
+  },
+) {
+  const definition = AGENT_DEFINITIONS[agentName];
+  return (
+    integrations.database &&
+    (!definition.requiresExa || integrations.exa) &&
+    (!definition.requiresAi || integrations.gemini) &&
+    (!definition.requiresTelegram || integrations.telegram)
+  );
+}
 
 export type AgentStatusView = {
   name: AgentName;
@@ -314,7 +341,7 @@ export function selectAgentsDueForWindow(now = new Date()): AgentName[] {
 }
 
 export function computeNextRunIso(agentName: AgentName, now = new Date()): string {
-  const { hour, dateStr } = getSaoPauloParts(now);
+  const { hour } = getSaoPauloParts(now);
   const scheduleHours: Record<AgentName, number[]> = {
     SENTINEL: Array.from({ length: 24 }, (_, h) => h),
     HUNTER: [6],
@@ -326,15 +353,22 @@ export function computeNextRunIso(agentName: AgentName, now = new Date()): strin
     AEGIS_HERMES: [22],
   };
   const hours = scheduleHours[agentName];
-  const nextSameDay = hours.find((h) => h > hour);
-  if (nextSameDay !== undefined) {
-    return new Date(
-      `${dateStr}T${String(nextSameDay).padStart(2, "0")}:00:00-03:00`,
-    ).toISOString();
+  const weekdaysOnly = ["ARGUS", "ORACLE", "IRIS"].includes(agentName);
+
+  for (let dayOffset = 0; dayOffset <= 7; dayOffset += 1) {
+    const candidateDate = new Date(now.getTime() + dayOffset * 86_400_000);
+    const candidateParts = getSaoPauloParts(candidateDate);
+    if (weekdaysOnly && !candidateParts.isWeekday) continue;
+
+    const candidateHour = hours.find(
+      (scheduledHour) => dayOffset > 0 || scheduledHour > hour,
+    );
+    if (candidateHour !== undefined) {
+      return new Date(
+        `${candidateParts.dateStr}T${String(candidateHour).padStart(2, "0")}:00:00-03:00`,
+      ).toISOString();
+    }
   }
-  const tomorrow = new Date(now.getTime() + 86_400_000);
-  const { dateStr: tomorrowStr } = getSaoPauloParts(tomorrow);
-  return new Date(
-    `${tomorrowStr}T${String(hours[0]).padStart(2, "0")}:00:00-03:00`,
-  ).toISOString();
+
+  throw new Error(`Nenhuma próxima janela encontrada para ${agentName}.`);
 }

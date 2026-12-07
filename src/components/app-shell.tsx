@@ -192,9 +192,10 @@ export function AppShell({
           </div>
         ) : (
           <div className="m-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-xs">
-            <p className="font-semibold text-emerald-300">Operação ativa</p>
+            <p className="font-semibold text-emerald-300">Dados persistidos</p>
             <p className="mt-1 text-slate-300">
-              Atlas Multiagente · Exa, Gemini, Neon e Telegram.
+              Neon conectado. Verifique o status das integrações em
+              Configurações.
             </p>
           </div>
         )
@@ -289,7 +290,7 @@ export function AppShell({
               aria-hidden="true"
             />
             <span className="font-medium">
-              {demoMode ? "Demo local" : "Produção / Neon"}
+              {demoMode ? "Demo local" : "Dados reais · Neon"}
             </span>
           </div>
 

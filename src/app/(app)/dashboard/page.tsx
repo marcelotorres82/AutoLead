@@ -229,7 +229,9 @@ export default function Dashboard() {
     {
       label: "Agentes saudáveis",
       value: kpis ? `${kpis.healthyAgents}/${kpis.totalAgents}` : "—",
-      sub: demoMode ? "Configure Neon para ativar runtime" : "Orquestração ATLAS",
+      sub: demoMode
+        ? "Configure Neon para ativar runtime"
+        : "Runtime conectado; cron externo não verificado",
       href: "/agents",
       icon: Bot,
       accent:
@@ -327,9 +329,10 @@ export default function Dashboard() {
       ) : (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-4 text-sm text-emerald-950 dark:text-emerald-200">
           <div>
-            <strong>Atlas Command Center operacional.</strong> Dados reais
-            persistidos no Neon, qualificados por evidência verificável e ICP ≥
-            50.
+            <strong>Ambiente conectado.</strong> Dados reais persistidos no
+            Neon, qualificados por evidência verificável e ICP ≥ 50. O
+            agendamento autônomo depende de um scheduler externo e não é
+            confirmado por esta aplicação.
           </div>
           <span className="text-xs opacity-80">
             Última coleta:{" "}

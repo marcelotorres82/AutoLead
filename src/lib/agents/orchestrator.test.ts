@@ -5,6 +5,7 @@ import {
   checkQuotaGuard,
   computeNextRunIso,
   GLOBAL_DEFAULT_LIMITS,
+  hasRequiredAgentIntegrations,
   selectAgentsDueForWindow,
 } from "@/lib/agents/registry";
 import {
@@ -102,6 +103,40 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
 
     const next = computeNextRunIso("HUNTER", sixAmBrt);
     expect(new Date(next).getTime()).toBeGreaterThan(sixAmBrt.getTime());
+  });
+
+  it("calcula próximas janelas respeitando dias úteis e cron real", () => {
+    const fridayAtNoon = new Date("2026-12-11T15:00:00.000Z");
+    expect(computeNextRunIso("ARGUS", fridayAtNoon)).toBe(
+      "2026-12-14T10:00:00.000Z",
+    );
+    expect(AGENT_DEFINITIONS.ORACLE.scheduleCron).toBe("0 7,12 * * 1-5");
+    expect(AGENT_DEFINITIONS.AEGIS_HERMES.scheduleCron).toBe("0 22 * * *");
+  });
+
+  it("marca ARGUS como não configurado sem Exa ou Gemini", () => {
+    const allConfigured = {
+      database: true,
+      exa: true,
+      gemini: true,
+      telegram: true,
+    };
+    expect(hasRequiredAgentIntegrations("ARGUS", allConfigured)).toBe(true);
+    expect(
+      hasRequiredAgentIntegrations("ARGUS", { ...allConfigured, exa: false }),
+    ).toBe(false);
+    expect(
+      hasRequiredAgentIntegrations("ARGUS", {
+        ...allConfigured,
+        gemini: false,
+      }),
+    ).toBe(false);
+    expect(
+      hasRequiredAgentIntegrations("IRIS", {
+        ...allConfigured,
+        telegram: false,
+      }),
+    ).toBe(false);
   });
 
   it("calcula ICP médio apenas sobre scores avaliados e nunca trata vazio como zero", () => {

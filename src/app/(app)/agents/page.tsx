@@ -228,6 +228,18 @@ export default function AgentsPage() {
         </div>
       ) : null}
 
+      <div
+        role="status"
+        className="mb-5 rounded-xl border border-amber-400/40 bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-200"
+      >
+        <strong>Agendamento automático depende de um serviço externo.</strong>{" "}
+        Este runtime não confirma se o scheduler está ativo. O endpoint{" "}
+        <code>/api/cron/atlas-dispatcher</code> só executa quando chamado com
+        autenticação válida; as próximas janelas exibidas são previsões, não
+        garantia de execução. Consulte <code>docs/atlas-operations.md</code>{" "}
+        para configurar e validar a agenda.
+      </div>
+
       {data ? (
         <div className="mb-5 grid gap-4 md:grid-cols-3">
           <Card>
@@ -327,7 +339,7 @@ export default function AgentsPage() {
                 <div className="space-y-1 rounded-lg border border-[#d5dfec] bg-[#f4f7fb] p-2.5 dark:border-[#26364a] dark:bg-[#090e19]">
                   <p>
                     <span className="text-slate-500 dark:text-slate-400">
-                      Agenda:
+                      Agenda lógica (BRT):
                     </span>{" "}
                     <strong>{agent.scheduleLabel}</strong>
                   </p>
@@ -343,7 +355,7 @@ export default function AgentsPage() {
                   </p>
                   <p>
                     <span className="text-slate-500 dark:text-slate-400">
-                      Próxima janela:
+                      Próxima janela calculada:
                     </span>{" "}
                     {agent.nextRunAt
                       ? new Date(agent.nextRunAt).toLocaleString("pt-BR", {

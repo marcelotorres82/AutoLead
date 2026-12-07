@@ -135,6 +135,9 @@ test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem ov
 
   await page.goto("/agents");
   await expect(page.getByRole("heading", { name: /Agentes/ })).toBeVisible();
+  await expect(
+    page.getByText(/Agendamento automático depende de um serviço externo/),
+  ).toBeVisible();
   await expect(page.getByText("ATLAS", { exact: true }).first()).toBeVisible();
   await expect(
     page.getByText("SENTINEL", { exact: true }).first(),

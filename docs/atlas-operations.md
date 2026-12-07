@@ -51,6 +51,12 @@ O cron legado `GET /api/cron/daily-research` (`0 10 * * 1-5` em `vercel.json`, e
 
 Como planos básicos da Vercel podem não suportar cron horário, utilize um agendador externo autenticado (cron-job.org, GitHub Actions, Cloud Scheduler ou host persistente) apontando para `/api/cron/atlas-dispatcher` de hora em hora:
 
+O dispatcher não é executado por si só. Até que o scheduler externo seja
+configurado e validado, as janelas mostradas na interface são apenas horários
+calculados; elas não comprovam que haverá uma execução automática. O status
+`idle` significa que o agente não está executando no momento, não que o cron
+esteja ativo.
+
 ### Agenda padrão em `America/Sao_Paulo`
 
 | Agente | Janela BRT | Função |
