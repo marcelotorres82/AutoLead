@@ -78,6 +78,13 @@ export async function verifyOAuthStateToken(
 
 export function resolveGoogleCallbackUrl(requestUrl: string): string {
   const reqUrl = new URL(requestUrl);
+  if (process.env.VERCEL_ENV === "preview") {
+    const previewOrigin = process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : reqUrl.origin;
+    return `${previewOrigin}/api/auth/google/callback`;
+  }
+
   const configuredUrl = (
     process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL
   )?.trim();

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSession,
   isAuthorizedGoogleEmail,
@@ -9,8 +9,13 @@ import {
   buildGoogleAuthorizationUrl,
   createOAuthStateToken,
   generatePkceAndState,
+  resolveGoogleCallbackUrl,
   verifyOAuthStateToken,
 } from "@/lib/google-auth";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("Google OAuth 2.0 & Authorization Policy", () => {
   it("permite exclusivamente marcelotorres1982@gmail.com no login Google OAuth", () => {
@@ -68,6 +73,31 @@ describe("Google OAuth 2.0 & Authorization Policy", () => {
     expect(authUrl.searchParams.get("state")).toBe("state-xyz");
     expect(authUrl.searchParams.get("code_challenge")).toBe("challenge-abc");
     expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+  });
+
+  it("usa a URL específica do deployment em callbacks do Vercel Preview", () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("VERCEL_URL", "prospect-radar-preview.vercel.app");
+    vi.stubEnv("APP_URL", "https://prospect-radar-mu.vercel.app");
+
+    expect(
+      resolveGoogleCallbackUrl(
+        "https://prospect-radar-preview.vercel.app/api/auth/google",
+      ),
+    ).toBe(
+      "https://prospect-radar-preview.vercel.app/api/auth/google/callback",
+    );
+  });
+
+  it("mantém a URL canônica configurada em Produção", () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("APP_URL", "https://prospect-radar-mu.vercel.app");
+
+    expect(
+      resolveGoogleCallbackUrl(
+        "https://prospect-radar-mu.vercel.app/api/auth/google",
+      ),
+    ).toBe("https://prospect-radar-mu.vercel.app/api/auth/google/callback");
   });
 
   it("cria e verifica sessão JWT enriquecida para usuário autenticado via Google", async () => {
