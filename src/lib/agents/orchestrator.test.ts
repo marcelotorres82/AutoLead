@@ -36,46 +36,23 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
     expect(checkQuotaGuard({ ...base, monthlyCostUsd: 25 }).allowed).toBe(true);
   });
 
-  it("seleciona corretamente agentes por janela horária em America/Sao_Paulo", () => {
-    // Segunda 06:00 BRT = 09:00 UTC
-    const sixAmBrt = new Date("2026-12-07T09:00:00.000Z");
-    expect(selectAgentsDueForWindow(sixAmBrt)).toEqual(["SENTINEL", "HUNTER"]);
-
-    // Segunda 07:00 BRT = 10:00 UTC
-    const sevenAmBrt = new Date("2026-12-07T10:00:00.000Z");
-    expect(selectAgentsDueForWindow(sevenAmBrt)).toEqual([
-      "SENTINEL",
-      "ARGUS",
-      "ORACLE",
-    ]);
-
-    // Segunda 08:00 BRT = 11:00 UTC
-    const eightAmBrt = new Date("2026-12-07T11:00:00.000Z");
-    expect(selectAgentsDueForWindow(eightAmBrt)).toEqual(["SENTINEL", "IRIS"]);
-
-    // 18:00 BRT = 21:00 UTC
-    const sixPmBrt = new Date("2026-12-07T21:00:00.000Z");
-    expect(selectAgentsDueForWindow(sixPmBrt)).toEqual(["SENTINEL", "ATLAS"]);
-
-    // 22:00 BRT = 01:00 UTC do dia seguinte
-    const tenPmBrt = new Date("2026-12-08T01:00:00.000Z");
-    expect(selectAgentsDueForWindow(tenPmBrt)).toEqual([
-      "SENTINEL",
-      "HEPHAESTUS",
-      "AEGIS_HERMES",
-    ]);
-
-    const next = computeNextRunIso("HUNTER", sixAmBrt);
-    expect(new Date(next).getTime()).toBeGreaterThan(sixAmBrt.getTime());
+  it("seleciona uma janela diária por agente em America/Sao_Paulo", () => {
+    const slots = [
+      [6, "SENTINEL"], [7, "HUNTER"], [8, "ARGUS"], [9, "ORACLE"],
+      [10, "IRIS"], [18, "ATLAS"], [21, "HEPHAESTUS"], [22, "AEGIS_HERMES"],
+    ] as const;
+    for (const [hour, agent] of slots) {
+      const date = new Date(`2026-12-07T${String(hour).padStart(2, "0")}:00:00-03:00`);
+      expect(selectAgentsDueForWindow(date)).toEqual([agent]);
+      expect(AGENT_DEFINITIONS[agent].scheduleCron).toBe(`0 ${hour} * * *`);
+      expect(new Date(computeNextRunIso(agent, date)).getTime()).toBe(date.getTime() + 86_400_000);
+    }
+    expect(selectAgentsDueForWindow(new Date("2026-12-07T12:00:00-03:00"))).toEqual([]);
   });
 
-  it("calcula próximas janelas respeitando dias úteis e cron real", () => {
-    const fridayAtNoon = new Date("2026-12-11T15:00:00.000Z");
-    expect(computeNextRunIso("ARGUS", fridayAtNoon)).toBe(
-      "2026-12-14T10:00:00.000Z",
-    );
-    expect(AGENT_DEFINITIONS.ORACLE.scheduleCron).toBe("0 7,12 * * 1-5");
-    expect(AGENT_DEFINITIONS.AEGIS_HERMES.scheduleCron).toBe("0 22 * * *");
+  it("calcula a próxima execução diária, inclusive no fim de semana", () => {
+    expect(computeNextRunIso("ARGUS", new Date("2026-12-11T12:00:00-03:00"))).toBe("2026-12-12T11:00:00.000Z");
+    expect(computeNextRunIso("ORACLE", new Date("2026-12-11T08:00:00-03:00"))).toBe("2026-12-11T12:00:00.000Z");
   });
 
   it("permite ARGUS sem Exa ou Gemini, mas exige banco", () => {
