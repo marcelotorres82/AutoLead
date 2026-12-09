@@ -38,8 +38,8 @@ export const GLOBAL_DEFAULT_LIMITS = {
   maxSearchesPerRun: 16,
   maxAiCallsPerRun: 3,
   dailySearchQuota: 48,
-  dailyAiQuota: 12,
-  monthlyBudgetUsd: 25,
+  dailyAiQuota: 0,
+  monthlyBudgetUsd: 0,
 } as const;
 
 export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
@@ -70,12 +70,12 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     scheduleCron: "0 7,12 * * 1-5",
     timezone: "America/Sao_Paulo",
     requiresSearch: true,
-    requiresExa: true,
-    requiresAi: true,
+    requiresExa: false,
+    requiresAi: false,
     requiresTelegram: false,
-    costBearing: true,
-    defaultMaxSearchesPerRun: 16,
-    defaultMaxAiCallsPerRun: 3,
+    costBearing: false,
+    defaultMaxSearchesPerRun: 8,
+    defaultMaxAiCallsPerRun: 0,
   },
   SENTINEL: {
     name: "SENTINEL",
@@ -90,8 +90,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
-    costBearing: true,
-    defaultMaxSearchesPerRun: 3,
+    costBearing: false,
+    defaultMaxSearchesPerRun: 1,
     defaultMaxAiCallsPerRun: 0,
   },
   HUNTER: {
@@ -107,8 +107,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     requiresExa: false,
     requiresAi: false,
     requiresTelegram: false,
-    costBearing: true,
-    defaultMaxSearchesPerRun: 3,
+    costBearing: false,
+    defaultMaxSearchesPerRun: 1,
     defaultMaxAiCallsPerRun: 0,
   },
   ORACLE: {
@@ -268,6 +268,9 @@ export function checkQuotaGuard(input: {
   const monthlyBudgetUsd =
     input.limits?.monthlyBudgetUsd ?? GLOBAL_DEFAULT_LIMITS.monthlyBudgetUsd;
 
+  if (input.plannedAiCalls > 0) {
+    return { allowed: false, reason: "Free-only: chamadas de IA tarifáveis bloqueadas." };
+  }
   if (input.plannedSearches > maxSearchesPerRun) {
     return {
       allowed: false,
