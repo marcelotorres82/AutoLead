@@ -143,7 +143,7 @@ export async function getGlobalUsageMetrics(): Promise<{
   const ctrl = atlasControl[0];
   return {
     searchesToday: (taskToday[0]?.searches ?? 0) + (runsToday[0]?.searches ?? 0),
-    aiCallsToday: (taskToday[0]?.aiCalls ?? 0) + (runsToday[0]?.runs ?? 0),
+    aiCallsToday: taskToday[0]?.aiCalls ?? 0,
     monthlyCostUsd: Number(
       ((taskMonth[0]?.cost ?? 0) + (runsMonth[0]?.cost ?? 0)).toFixed(4),
     ),
@@ -152,10 +152,8 @@ export async function getGlobalUsageMetrics(): Promise<{
       maxAiCallsPerRun: GLOBAL_DEFAULT_LIMITS.maxAiCallsPerRun,
       dailySearchQuota:
         ctrl?.dailySearchQuota ?? GLOBAL_DEFAULT_LIMITS.dailySearchQuota,
-      dailyAiQuota: ctrl?.dailyAiQuota ?? GLOBAL_DEFAULT_LIMITS.dailyAiQuota,
-      monthlyBudgetUsd: ctrl?.monthlyBudgetUsd
-        ? Number(ctrl.monthlyBudgetUsd)
-        : GLOBAL_DEFAULT_LIMITS.monthlyBudgetUsd,
+      dailyAiQuota: 0,
+      monthlyBudgetUsd: 0,
     },
   };
 }
@@ -372,15 +370,15 @@ export async function updateGlobalQuotas(
       agentName: "ATLAS",
       scheduleCron: AGENT_DEFINITIONS.ATLAS.scheduleCron,
       dailySearchQuota: input.dailySearchQuota,
-      dailyAiQuota: input.dailyAiQuota,
-      monthlyBudgetUsd: input.monthlyBudgetUsd.toFixed(2),
+      dailyAiQuota: 0,
+      monthlyBudgetUsd: "0.00",
     })
     .onConflictDoUpdate({
       target: agentControls.agentName,
       set: {
         dailySearchQuota: input.dailySearchQuota,
-        dailyAiQuota: input.dailyAiQuota,
-        monthlyBudgetUsd: input.monthlyBudgetUsd.toFixed(2),
+        dailyAiQuota: 0,
+        monthlyBudgetUsd: "0.00",
         updatedAt: now,
       },
     });
