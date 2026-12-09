@@ -704,6 +704,9 @@ export async function runAgentTask(input: {
           if (event) parsed.push(event);
         }
       }
+      if (parsed.length === 0 && settled.length > 0 && settled.every((item) => item.status === "rejected")) {
+        throw new Error("Fontes públicas indisponíveis; nenhuma alternativa tarifável será utilizada.");
+      }
       const saved = await upsertIntelligenceEvents(parsed);
       resultCount = saved.inserted + saved.updated;
       output = { parsed: parsed.length, ...saved };
@@ -725,6 +728,9 @@ export async function runAgentTask(input: {
           const event = parseRfpFromSearchResult(result, now);
           if (event) parsed.push(event);
         }
+      }
+      if (parsed.length === 0 && settled.length > 0 && settled.every((item) => item.status === "rejected")) {
+        throw new Error("Fontes públicas indisponíveis; nenhuma alternativa tarifável será utilizada.");
       }
       const saved = await upsertIntelligenceEvents(parsed);
       resultCount = saved.inserted + saved.updated;
@@ -764,9 +770,7 @@ export async function runAgentTask(input: {
     const durationMs = Date.now() - startedMs;
     const completedAt = new Date();
     // Conservative cost estimate when provider doesn't return exact billing
-    const estimatedCost = Number(
-      (searchCount * 0.005 + aiCallCount * 0.015).toFixed(6),
-    );
+    const estimatedCost = 0;
 
     await db
       .update(agentTasks)
