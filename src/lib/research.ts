@@ -484,12 +484,11 @@ export async function runDailyResearch(
       throw new Error("DATABASE_URL ausente; pesquisa real não executada");
     const db = getDb();
     const aiProviders = configuredAiProviders();
-    if (!aiProviders.length)
-      throw new Error("Integrações de pesquisa incompletas");
+    // Free-only: deterministic extraction is the primary analysis path.
     const searchProvider = new MultiSearchProvider();
     const selectedAi = aiProviders[0] || {
-      provider: { name: "gemini" },
-      model: "gemini-2.5-flash",
+      provider: { name: "deterministic" },
+      model: "local-rules-v1",
     };
     const providerName = `${searchProvider.name}+${selectedAi.provider.name}`;
 
@@ -568,7 +567,7 @@ export async function runDailyResearch(
         ...buildB2BTargetedQueries(criteria),
         ...buildSearchQueries(criteria, activeVerticalNames),
       ]),
-    ).slice(0, 16);
+    ).slice(0, 8);
     const searches: PromiseSettledResult<SearchResult[]>[] = [];
     for (let offset = 0; offset < queries.length; offset += 4) {
       const batch = queries.slice(offset, offset + 4);
