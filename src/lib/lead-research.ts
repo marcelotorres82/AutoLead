@@ -34,7 +34,7 @@ export async function runLeadResearch(runId: string, companyId: string) {
   const db = getDb();
   try {
     if (!env.DATABASE_URL || !env.EXA_API_KEY || !env.GEMINI_API_KEY)
-      throw new Error("Integrações de pesquisa incompletas");
+      throw new Error("Pesquisa automatizada de contatos indisponível no modo Free-Only; use fontes públicas e cadastro manual.");
     const [context] = await getLeadResearchContexts([companyId]);
     if (!context) throw new Error("Empresa não encontrada");
     if (!context.approved)
