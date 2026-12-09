@@ -49,14 +49,14 @@ export const env = envSchema.parse({
     process.env.ATLAS_PREVIEW_DATABASE_URL,
     process.env.DATABASE_URL,
   ),
-  EXA_API_KEY: process.env.EXA_API_KEY?.trim() || undefined,
-  GEMINI_API_KEY: process.env.GEMINI_API_KEY?.trim() || undefined,
+  EXA_API_KEY: undefined, // Free-only: never enable metered providers
+  GEMINI_API_KEY: undefined, // Free-only: never enable metered providers
   GEMINI_MODEL: process.env.GEMINI_MODEL?.trim() || undefined,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY?.trim() || undefined,
+  ANTHROPIC_API_KEY: undefined, // Free-only: never enable metered providers
   ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL?.trim() || undefined,
-  PERPLEXITY_API_KEY: process.env.PERPLEXITY_API_KEY?.trim() || undefined,
+  PERPLEXITY_API_KEY: undefined, // Free-only: never enable metered providers
   PERPLEXITY_MODEL: process.env.PERPLEXITY_MODEL?.trim() || undefined,
-  OPENAI_API_KEY: process.env.OPENAI_API_KEY?.trim() || undefined,
+  OPENAI_API_KEY: undefined, // Free-only: never enable metered providers
   OPENAI_MODEL: process.env.OPENAI_MODEL?.trim() || undefined,
   LLM_PROVIDER: process.env.LLM_PROVIDER?.trim() || undefined,
   LLM_MODEL: process.env.LLM_MODEL?.trim() || undefined,
@@ -81,11 +81,7 @@ export const env = envSchema.parse({
     process.env.NEXT_PUBLIC_APP_URL?.trim() ||
     undefined,
 });
-export const demoMode = !(
-  env.DATABASE_URL &&
-  env.EXA_API_KEY &&
-  env.GEMINI_API_KEY
-);
+export const demoMode = !env.DATABASE_URL;
 export function llmModelFor(
   provider: "gemini" | "anthropic" | "openai",
   fallback: string,
