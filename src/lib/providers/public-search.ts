@@ -23,10 +23,8 @@ export class PublicWebSearchProvider implements WebSearchProvider {
           signal: controller.signal,
         },
       );
-      if (!response.ok) return [];
+      if (!response.ok) throw new Error(`Busca pública retornou HTTP ${response.status}`);
       return this.parseDuckDuckGoHtml(await response.text(), limit);
-    } catch {
-      return [];
     } finally {
       clearTimeout(timer);
     }
