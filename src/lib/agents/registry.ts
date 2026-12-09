@@ -36,7 +36,7 @@ export type AgentDefinition = {
 
 export const GLOBAL_DEFAULT_LIMITS = {
   maxSearchesPerRun: 16,
-  maxAiCallsPerRun: 3,
+  maxAiCallsPerRun: 0,
   dailySearchQuota: 48,
   dailyAiQuota: 0,
   monthlyBudgetUsd: 0,
@@ -259,14 +259,8 @@ export function checkQuotaGuard(input: {
 }): QuotaCheckResult {
   const maxSearchesPerRun =
     input.limits?.maxSearchesPerRun ?? GLOBAL_DEFAULT_LIMITS.maxSearchesPerRun;
-  const maxAiCallsPerRun =
-    input.limits?.maxAiCallsPerRun ?? GLOBAL_DEFAULT_LIMITS.maxAiCallsPerRun;
   const dailySearchQuota =
     input.limits?.dailySearchQuota ?? GLOBAL_DEFAULT_LIMITS.dailySearchQuota;
-  const dailyAiQuota =
-    input.limits?.dailyAiQuota ?? GLOBAL_DEFAULT_LIMITS.dailyAiQuota;
-  const monthlyBudgetUsd =
-    input.limits?.monthlyBudgetUsd ?? GLOBAL_DEFAULT_LIMITS.monthlyBudgetUsd;
 
   if (input.plannedAiCalls > 0) {
     return { allowed: false, reason: "Free-only: chamadas de IA tarifáveis bloqueadas." };
@@ -277,32 +271,10 @@ export function checkQuotaGuard(input: {
       reason: `Limite por execução excedido: ${input.plannedSearches} buscas > máximo ${maxSearchesPerRun}.`,
     };
   }
-  if (input.plannedAiCalls > maxAiCallsPerRun) {
-    return {
-      allowed: false,
-      reason: `Limite por execução excedido: ${input.plannedAiCalls} chamadas IA > máximo ${maxAiCallsPerRun}.`,
-    };
-  }
   if (input.searchesToday + input.plannedSearches > dailySearchQuota) {
     return {
       allowed: false,
       reason: `Quota diária global de buscas atingida (${input.searchesToday}/${dailySearchQuota}).`,
-    };
-  }
-  if (input.aiCallsToday + input.plannedAiCalls > dailyAiQuota) {
-    return {
-      allowed: false,
-      reason: `Quota diária global de chamadas IA atingida (${input.aiCallsToday}/${dailyAiQuota}).`,
-    };
-  }
-  if (
-    monthlyBudgetUsd > 0 &&
-    (input.plannedSearches > 0 || input.plannedAiCalls > 0) &&
-    input.monthlyCostUsd >= monthlyBudgetUsd
-  ) {
-    return {
-      allowed: false,
-      reason: `Orçamento mensal atingido (US$ ${input.monthlyCostUsd.toFixed(2)} / US$ ${monthlyBudgetUsd.toFixed(2)}).`,
     };
   }
   return { allowed: true };
