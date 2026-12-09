@@ -140,6 +140,35 @@ export default function AgentsPage() {
     }
   }
 
+  async function runCoreCollection() {
+    if (!data?.configured || busyAgent !== null) return;
+    if (!window.confirm("Executar pesquisa real em fontes públicas e qualificação ICP, sem IA tarifável?")) return;
+    setBusyAgent("CORE");
+    try {
+      for (const name of ["SENTINEL", "HUNTER", "ORACLE"] as const) {
+        try {
+          const res = await fetch(`/api/agents/${name}/run`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ dryRun: false }),
+          });
+          const payload = await res.json();
+          if (!res.ok) throw new Error(payload.error ?? `HTTP ${res.status}`);
+          if (payload.status !== "completed") {
+            toast.error(`${name}: ${payload.status ?? "status desconhecido"}`);
+          } else {
+            toast.success(`${name}: ${payload.resultCount ?? 0} resultados processados`);
+          }
+        } catch (error) {
+          toast.error(`${name}: ${error instanceof Error ? error.message : "Falha"}`);
+        }
+        await load();
+      }
+    } finally {
+      setBusyAgent(null);
+    }
+  }
+
   async function togglePause(target: AgentName | "ALL", paused: boolean) {
     setBusyAgent(target);
     try {
@@ -211,6 +240,14 @@ export default function AgentsPage() {
               <Play className="size-4" />
               Retomar todos
             </Button>
+            <Button
+              size="sm"
+              disabled={!data?.configured || busyAgent !== null}
+              onClick={() => void runCoreCollection()}
+            >
+              <Play className="size-4" />
+              {busyAgent === "CORE" ? "Coletando..." : "Executar coleta real"}
+            </Button>
             <Button size="sm" variant="outline" onClick={() => void load()}>
               <RefreshCw className="size-4" />
               Atualizar
@@ -232,12 +269,11 @@ export default function AgentsPage() {
         role="status"
         className="mb-5 rounded-xl border border-amber-400/40 bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-200"
       >
-        <strong>Agendamento automático depende de um serviço externo.</strong>{" "}
-        Este runtime não confirma se o scheduler está ativo. O endpoint{" "}
-        <code>/api/cron/atlas-dispatcher</code> só executa quando chamado com
-        autenticação válida; as próximas janelas exibidas são previsões, não
-        garantia de execução. Consulte <code>docs/atlas-operations.md</code>{" "}
-        para configurar e validar a agenda.
+        <strong>Agenda diária preparada; execução automática depende do ambiente.</strong>{" "}
+        O cron nativo da Vercel só dispara em produção. As janelas indicadas são
+        previsões até existir histórico real. Em Preview, use Executar coleta real
+        para testar SENTINEL, HUNTER e ORACLE. Retomar todos apenas remove a pausa;
+        o modo Dry-run simula execuções individuais sem buscar na rede.
       </div>
 
       {data ? (
