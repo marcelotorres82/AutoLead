@@ -21,55 +21,19 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
     }
   });
 
-  it("aplica limites por execução (16 buscas / 3 IA), quota diária (48 / 12) e orçamento mensal", () => {
+  it("permite buscas gratuitas limitadas e bloqueia IA paga mesmo com override", () => {
     expect(GLOBAL_DEFAULT_LIMITS.maxSearchesPerRun).toBe(16);
-    expect(GLOBAL_DEFAULT_LIMITS.maxAiCallsPerRun).toBe(3);
+    expect(GLOBAL_DEFAULT_LIMITS.maxAiCallsPerRun).toBe(0);
     expect(GLOBAL_DEFAULT_LIMITS.dailySearchQuota).toBe(48);
-    expect(GLOBAL_DEFAULT_LIMITS.dailyAiQuota).toBe(12);
-
-    // Dentro dos limites
-    expect(
-      checkQuotaGuard({
-        searchesToday: 10,
-        aiCallsToday: 2,
-        monthlyCostUsd: 5,
-        plannedSearches: 16,
-        plannedAiCalls: 3,
-      }).allowed,
-    ).toBe(true);
-
-    // Acima do teto por run
-    expect(
-      checkQuotaGuard({
-        searchesToday: 0,
-        aiCallsToday: 0,
-        monthlyCostUsd: 0,
-        plannedSearches: 17,
-        plannedAiCalls: 1,
-      }).allowed,
-    ).toBe(false);
-
-    // Acima da quota diária global
-    expect(
-      checkQuotaGuard({
-        searchesToday: 40,
-        aiCallsToday: 4,
-        monthlyCostUsd: 2,
-        plannedSearches: 10,
-        plannedAiCalls: 1,
-      }).allowed,
-    ).toBe(false);
-
-    // Orçamento mensal excedido
-    expect(
-      checkQuotaGuard({
-        searchesToday: 0,
-        aiCallsToday: 0,
-        monthlyCostUsd: 25,
-        plannedSearches: 3,
-        plannedAiCalls: 0,
-      }).allowed,
-    ).toBe(false);
+    expect(GLOBAL_DEFAULT_LIMITS.dailyAiQuota).toBe(0);
+    expect(GLOBAL_DEFAULT_LIMITS.monthlyBudgetUsd).toBe(0);
+    const base = { searchesToday: 10, aiCallsToday: 0, monthlyCostUsd: 0, plannedSearches: 8, plannedAiCalls: 0 };
+    expect(checkQuotaGuard(base).allowed).toBe(true);
+    expect(checkQuotaGuard({ ...base, plannedSearches: 17 }).allowed).toBe(false);
+    expect(checkQuotaGuard({ ...base, searchesToday: 45 }).allowed).toBe(false);
+    expect(checkQuotaGuard({ ...base, plannedAiCalls: 1 }).allowed).toBe(false);
+    expect(checkQuotaGuard({ ...base, plannedAiCalls: 1, limits: { maxAiCallsPerRun: 3, dailyAiQuota: 12, monthlyBudgetUsd: 25 } }).allowed).toBe(false);
+    expect(checkQuotaGuard({ ...base, monthlyCostUsd: 25 }).allowed).toBe(true);
   });
 
   it("seleciona corretamente agentes por janela horária em America/Sao_Paulo", () => {
@@ -114,7 +78,7 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
     expect(AGENT_DEFINITIONS.AEGIS_HERMES.scheduleCron).toBe("0 22 * * *");
   });
 
-  it("marca ARGUS como não configurado sem Exa ou Gemini", () => {
+  it("permite ARGUS sem Exa ou Gemini, mas exige banco", () => {
     const allConfigured = {
       database: true,
       exa: true,
@@ -124,13 +88,14 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
     expect(hasRequiredAgentIntegrations("ARGUS", allConfigured)).toBe(true);
     expect(
       hasRequiredAgentIntegrations("ARGUS", { ...allConfigured, exa: false }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       hasRequiredAgentIntegrations("ARGUS", {
         ...allConfigured,
         gemini: false,
       }),
-    ).toBe(false);
+    ).toBe(true);
+    expect(hasRequiredAgentIntegrations("ARGUS", { ...allConfigured, database: false })).toBe(false);
     expect(
       hasRequiredAgentIntegrations("IRIS", {
         ...allConfigured,
