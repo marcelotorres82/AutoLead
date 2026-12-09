@@ -66,8 +66,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     role: "Descoberta Comercial Brasil",
     description:
       "Pesquisa organizações com operação comprovada no Brasil, expansão, investimentos, contratações e canais digitais.",
-    scheduleLabel: "07:00 e 12:00 BRT",
-    scheduleCron: "0 7,12 * * 1-5",
+    scheduleLabel: "Diário 08:00 BRT",
+    scheduleCron: "0 8 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: true,
     requiresExa: false,
@@ -83,8 +83,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     role: "Inteligência de Incidentes",
     description:
       "Monitora notícias públicas e comunicados oficiais de incidentes cibernéticos, distinguindo alegação de confirmação.",
-    scheduleLabel: "A cada hora (BRT)",
-    scheduleCron: "0 * * * *",
+    scheduleLabel: "Diário 06:00 BRT",
+    scheduleCron: "0 6 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: true,
     requiresExa: false,
@@ -100,8 +100,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     role: "RFPs & Licitações Oficiais",
     description:
       "Monitora PNCP, Compras.gov.br e portais públicos autorizados, validando prazos em Brasília e status oficial.",
-    scheduleLabel: "Diário 06:00 BRT",
-    scheduleCron: "0 6 * * *",
+    scheduleLabel: "Diário 07:00 BRT",
+    scheduleCron: "0 7 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: true,
     requiresExa: false,
@@ -117,8 +117,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     role: "Evidências & ICP (50+)",
     description:
       "Executa validação determinística de evidências, enquadramento canônico de verticais e Purchase Fit Score >= 50.",
-    scheduleLabel: "Pós-coleta",
-    scheduleCron: "0 7,12 * * 1-5",
+    scheduleLabel: "Diário 09:00 BRT",
+    scheduleCron: "0 9 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
     requiresExa: false,
@@ -134,8 +134,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     role: "Notificações & Telegram",
     description:
       "Entrega resumos diários e alertas verificados no canal privado autorizado do Telegram com deduplicação.",
-    scheduleLabel: "08:00 BRT + alertas",
-    scheduleCron: "0 8 * * 1-5",
+    scheduleLabel: "Diário 10:00 BRT",
+    scheduleCron: "0 10 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
     requiresExa: false,
@@ -151,8 +151,8 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     role: "Engenharia Incremental",
     description:
       "Analisa erros sanitizados e métricas para manter o backlog de engenharia e sugestões de PR sem auto-merge.",
-    scheduleLabel: "Revisão 22:00 BRT",
-    scheduleCron: "0 22 * * *",
+    scheduleLabel: "Diário 21:00 BRT",
+    scheduleCron: "0 21 * * *",
     timezone: "America/Sao_Paulo",
     requiresSearch: false,
     requiresExa: false,
@@ -301,49 +301,27 @@ export function getSaoPauloParts(now = new Date()) {
   return { hour, minute, isWeekday, dateStr };
 }
 
-/** Returns agents scheduled to run in the current America/Sao_Paulo hour window. */
+/** Daily schedule; each agent has a separate cron invocation. */
+const DAILY_SCHEDULE_HOURS: Record<AgentName, number> = {
+  ATLAS: 18,
+  ARGUS: 8,
+  SENTINEL: 6,
+  HUNTER: 7,
+  ORACLE: 9,
+  IRIS: 10,
+  HEPHAESTUS: 21,
+  AEGIS_HERMES: 22,
+};
+
 export function selectAgentsDueForWindow(now = new Date()): AgentName[] {
-  const { hour, isWeekday } = getSaoPauloParts(now);
-  const due: AgentName[] = ["SENTINEL"]; // Sentinel runs hourly
-
-  if (hour === 6) due.push("HUNTER");
-  if ((hour === 7 || hour === 12) && isWeekday) due.push("ARGUS", "ORACLE");
-  if (hour === 8 && isWeekday) due.push("IRIS");
-  if (hour === 18) due.push("ATLAS");
-  if (hour === 22) due.push("HEPHAESTUS", "AEGIS_HERMES");
-
-  return due;
+  const { hour } = getSaoPauloParts(now);
+  return agentNames.filter((agent) => DAILY_SCHEDULE_HOURS[agent] === hour);
 }
 
 export function computeNextRunIso(agentName: AgentName, now = new Date()): string {
-  const { hour } = getSaoPauloParts(now);
-  const scheduleHours: Record<AgentName, number[]> = {
-    SENTINEL: Array.from({ length: 24 }, (_, h) => h),
-    HUNTER: [6],
-    ARGUS: [7, 12],
-    ORACLE: [7, 12],
-    IRIS: [8],
-    ATLAS: [18],
-    HEPHAESTUS: [22],
-    AEGIS_HERMES: [22],
-  };
-  const hours = scheduleHours[agentName];
-  const weekdaysOnly = ["ARGUS", "ORACLE", "IRIS"].includes(agentName);
-
-  for (let dayOffset = 0; dayOffset <= 7; dayOffset += 1) {
-    const candidateDate = new Date(now.getTime() + dayOffset * 86_400_000);
-    const candidateParts = getSaoPauloParts(candidateDate);
-    if (weekdaysOnly && !candidateParts.isWeekday) continue;
-
-    const candidateHour = hours.find(
-      (scheduledHour) => dayOffset > 0 || scheduledHour > hour,
-    );
-    if (candidateHour !== undefined) {
-      return new Date(
-        `${candidateParts.dateStr}T${String(candidateHour).padStart(2, "0")}:00:00-03:00`,
-      ).toISOString();
-    }
-  }
-
-  throw new Error(`Nenhuma próxima janela encontrada para ${agentName}.`);
+  const hour = DAILY_SCHEDULE_HOURS[agentName];
+  const { dateStr } = getSaoPauloParts(now);
+  const today = new Date(`${dateStr}T${String(hour).padStart(2, "0")}:00:00-03:00`);
+  if (today.getTime() > now.getTime()) return today.toISOString();
+  return new Date(today.getTime() + 86_400_000).toISOString();
 }
