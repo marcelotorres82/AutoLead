@@ -4,11 +4,12 @@ import { assertSafePublicUrl } from "@/lib/security";
 import type { SearchResult, WebSearchProvider } from "@/lib/providers/types";
 
 function plainText(value: string): string {
+  const entities: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"' , "&apos;": "'", "&#39;": "'", "&#160;": " ", "&nbsp;": " " };
   return value
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/<[^>]+>/g, " ")
     .replace(/&amp;|&lt;|&gt;|&quot;|&apos;|&#39;|&#160;|&nbsp;/g, (entity) =>
-      ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&#39;": "'", "&#160;": " ", "&nbsp;": " " })[entity] ?? entity)
+      entities[entity] ?? entity)
     .replace(/\s+/g, " ").trim();
 }
 
