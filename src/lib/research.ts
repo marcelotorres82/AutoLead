@@ -620,8 +620,10 @@ export async function runDailyResearch(
       }
     }
 
-    if (!uniqueResults.length)
-      throw new Error("Os provedores de busca não retornaram fontes públicas");
+    if (!uniqueResults.length) {
+      await db.update(researchRuns).set({ searchCount: queries.length }).where(eq(researchRuns.id, runId));
+      throw new Error("Busca pública sem fontes. " + errors.join(" | ").slice(0, 600));
+    }
     await completeResearchStage(searchStage.id, {
       outputReference: `sources:${uniqueResults.length}`,
       metadata: {
