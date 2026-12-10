@@ -86,7 +86,7 @@ export async function fetchBrasilApiCnpj(
     const situacao =
       typeof data.descricao_situacao_cadastral === "string"
         ? data.descricao_situacao_cadastral.trim()
-        : "ATIVA";
+        : "";
     const qsaRaw = Array.isArray(data.qsa) ? data.qsa : [];
     const qsa = qsaRaw
       .map((member) => {
@@ -108,10 +108,10 @@ export async function fetchBrasilApiCnpj(
       porte:
         typeof data.porte === "string" && data.porte.trim()
           ? data.porte.trim()
-          : "Média/Grande",
+          : "Não informado",
       municipio:
-        typeof data.municipio === "string" ? data.municipio.trim() : "São Paulo",
-      uf: typeof data.uf === "string" ? data.uf.trim() : "SP",
+        typeof data.municipio === "string" ? data.municipio.trim() : "",
+      uf: typeof data.uf === "string" ? data.uf.trim() : "",
       situacaoCadastral: situacao,
       capitalSocial:
         typeof data.capital_social === "number" ? data.capital_social : 0,
