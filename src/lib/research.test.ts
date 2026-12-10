@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSearchQueries,
+  extractDeterministicCandidates,
   cronAuthorized,
   mergeSearchResults,
   runDailyResearch,
@@ -56,5 +57,33 @@ describe("cron", () => {
         10,
       ).map((item) => item.title),
     ).toEqual(["A1", "B1", "A2"]);
+  });
+});
+
+describe("identidade comercial Free-Only", () => {
+  const cnpj = "12345678000195";
+  const record = {
+    cnpj, razaoSocial: "Varejo Exemplo Ltda", nomeFantasia: "Varejo Exemplo",
+    cnaeFiscalDescricao: "Comércio varejista de mercadorias", porte: "Não informado",
+    municipio: "Curitiba", uf: "PR", situacaoCadastral: "ATIVA", capitalSocial: 0, qsa: [],
+  };
+  const registry = new Map([[cnpj, record]]);
+  const official = { title: "Varejo Exemplo | Site institucional", url: "https://varejoexemplo.com.br/", content: "Varejo Exemplo CNPJ 12.345.678/0001-95" };
+  it("rejeita artigos, páginas de login, vagas e diretórios sem inventar empresas", () => {
+    const bad = [
+      { title: "8 comportamentos típicos de pessoas inconvenientes", url: "https://siteladom.com.br/", content: "Artigo publicado no Brasil" },
+      { title: "Login", url: "https://resultados.amaissaude.com.br/", content: official.content },
+      { title: official.title, url: "https://varejoexemplo.com.br/blog/estudo", content: official.content },
+      { title: official.title, url: "https://econodata.com.br/", content: official.content },
+    ];
+    expect(extractDeterministicCandidates(bad, undefined, [], registry)).toEqual([]);
+  });
+  it("exige identidade ativa e vinculada ao resultado institucional", () => {
+    expect(extractDeterministicCandidates([official], undefined, [])).toEqual([]);
+    expect(extractDeterministicCandidates([official], undefined, [], new Map([[cnpj, {...record, situacaoCadastral: "INATIVA"}]]))).toEqual([]);
+    expect(extractDeterministicCandidates([{...official, title: "Outro nome"}], undefined, [], registry)).toEqual([]);
+    const candidates = extractDeterministicCandidates([official], undefined, [], registry);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({name: "Varejo Exemplo", city: "Curitiba", state: "PR", employees: "Não informado", apiScore: 0, waapScore: 0, guardicoreScore: 0, criteriaMatch: "uncertain"});
   });
 });
