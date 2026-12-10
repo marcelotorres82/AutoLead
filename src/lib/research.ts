@@ -7,7 +7,7 @@ import {
   buildB2BTargetedQueries,
   extractCnpjsFromText,
   fetchBrasilApiCnpj,
-  parseDirectoryOrLinkedInSource,
+  type BrasilApiCnpjData,
 } from "@/lib/brazil-b2b-enrichment";
 import {
   listCompanyInventory,
@@ -19,7 +19,7 @@ import { buildDailyLeadQueue } from "@/lib/daily-queue";
 import {
   analyzedCompanySchema,
   findDuplicate,
-  hasBrazilOperationEvidence,
+  normalizeName,
   isForbiddenSectorCompany,
   normalizeDomain,
   verticalNames,
@@ -228,12 +228,11 @@ const ignoredDiscoveryDomains = new Set([
 
 function inferVerticalAndSubsegment(
   text: string,
-  criteria?: string,
 ): {
   vertical: (typeof verticalNames)[number];
   subsegment: (typeof verticalTaxonomy)[(typeof verticalNames)[number]][number];
-} {
-  const combined = `${criteria ?? ""} ${text}`.toLowerCase();
+} | null {
+  const combined = text.toLowerCase();
   if (/(?:advocacia|jur[ií]dic|law|advogados|escrit[oó]rio de advocacia)/i.test(combined)) {
     return {
       vertical: "Business Services",
@@ -273,16 +272,19 @@ function inferVerticalAndSubsegment(
   if (/(?:varejo|e-commerce|ecommerce|loja|marketplace|retail|atacado|supermercado|moda|compras)/i.test(combined)) {
     return { vertical: "Retail", subsegment: "Varejo e e-commerce" };
   }
-  return {
-    vertical: "Business Services",
-    subsegment: "Logística",
-  };
+  return null;
 }
 
+/**
+ * Search results are evidence leads, never company identities.
+ * Require a registry-confirmed active CNPJ tied to the institution's own
+ * landing page. Unverified domains, press articles and job listings are skipped.
+ */
 export function extractDeterministicCandidates(
   results: SearchResult[],
   criteria: string | undefined,
   inventory: CompanyInventoryItem[],
+  registry: ReadonlyMap<string, BrasilApiCnpjData> = new Map(),
 ): AnalyzedCompany[] {
   const known = inventory.flatMap((item) =>
     [item.name, item.tradeName, ...item.aliases]
@@ -290,166 +292,71 @@ export function extractDeterministicCandidates(
       .map((name) => ({ name, domain: item.domain })),
   );
   const candidates: AnalyzedCompany[] = [];
-
+  const blockedTitle = /^(?:login|entrar|cadastro|vaga\b|vagas\b|cep\b|estudo\b|pesquisa\b|artigo\b|not[ií]cia\b|ranking\b|lista\b|\d+\s+(?:sinais|dicas|comportamentos))/i;
+  const institutionalPath = /^\/(?:quem-somos|sobre(?:-nos)?|institucional|a-empresa|about(?:-us)?|empresa|contato)?\/?$/i;
   for (const result of results) {
     if (candidates.length >= 10) break;
-    const rawDomain = normalizeDomain(result.url);
-    if (!rawDomain) continue;
-
-    let companyName = "";
-    let companyDomain = "";
-    let linkedinUrl = "";
-    let detectedEmployees = "1.000+";
-    let detectedCity = "São Paulo";
-    let detectedState = "SP";
-
-    const dirOrLinkedIn = parseDirectoryOrLinkedInSource(result);
-
-    if (dirOrLinkedIn) {
-      companyName = dirOrLinkedIn.companyName;
-      companyDomain = dirOrLinkedIn.inferredDomain;
-      linkedinUrl = dirOrLinkedIn.linkedinUrl;
-      detectedEmployees = dirOrLinkedIn.employees;
-      detectedCity = dirOrLinkedIn.city;
-      detectedState = dirOrLinkedIn.state;
-    } else {
-      const isIgnored = Array.from(ignoredDiscoveryDomains).some(
-        (ignored) =>
-          rawDomain === ignored || rawDomain.endsWith(`.${ignored}`),
-      );
-      if (isIgnored) continue;
-      companyDomain = rawDomain;
-      const titleFirstPart = result.title
-        .split(/\s*[|\-–—:]\s*/)[0]
-        ?.trim();
-      const domainLabel = rawDomain
-        .split(".")[0]
-        .replace(/[-_]+/g, " ")
-        .replace(/\b\w/g, (char) => char.toUpperCase());
-      companyName =
-        titleFirstPart &&
-        titleFirstPart.length >= 2 &&
-        titleFirstPart.length <= 65 &&
-        !/^(home|in[ií]cio|sobre|quem somos|bem-vindo|portal|vagas)/i.test(
-          titleFirstPart,
-        )
-          ? titleFirstPart
-          : domainLabel;
-    }
-
-    if (!companyName || companyName.length < 2 || !companyDomain) continue;
-    if (findDuplicate({ name: companyName, domain: companyDomain }, known).duplicate) {
-      continue;
-    }
-
-    const combinedText = `${result.title} ${result.content}`;
-    const { vertical, subsegment } = inferVerticalAndSubsegment(
-      combinedText,
-      criteria,
-    );
-    const coreBusiness = `Operação corporativa em ${vertical} (${subsegment}): ${result.title.slice(0, 180)}.`;
-    const description = `${companyName} atua no mercado brasileiro no segmento de ${subsegment}. ${result.content.slice(0, 280)}`.slice(
-      0,
-      750,
-    );
-    const classificationReason = `Classificada em ${vertical} / ${subsegment} com base na atividade descrita na fonte pública (${result.title.slice(0, 120)}).`;
-    const brazilOperationEvidence = `Atuação comercial e presença operacional no Brasil verificada na fonte pública (${companyDomain}).`;
-
-    if (
-      isForbiddenSectorCompany({
-        name: companyName,
-        tradeName: companyName,
-        domain: companyDomain,
-        coreBusiness,
-        description,
-        classificationReason,
-      }).forbidden
-    ) {
-      continue;
-    }
-
-    if (
-      !hasBrazilOperationEvidence(
-        {
-          operatesInBrazil: true,
-          country: "Brasil",
-          brazilOperationEvidence,
-        },
-        result,
-      )
-    ) {
-      continue;
-    }
-
-    const literalQuote =
-      result.content.trim().length >= 30
-        ? result.content.trim().slice(0, 350)
-        : null;
-
-    const candidateObj = {
-      name: companyName.slice(0, 200),
-      tradeName: companyName.slice(0, 200),
-      domain: companyDomain,
-      vertical,
-      subsegment,
-      coreBusiness: coreBusiness.slice(0, 600),
-      classificationReason: classificationReason.slice(0, 600),
-      classificationSourceUrl: result.url,
+    let source: URL;
+    try { source = new URL(result.url); } catch { continue; }
+    if (source.protocol !== "https:" || !institutionalPath.test(source.pathname) || source.search || blockedTitle.test(result.title.trim())) continue;
+    const domain = normalizeDomain(source.hostname);
+    // Do not infer a registrable domain by stripping arbitrary subdomains.
+    if (!/^[a-z0-9-]+\.(?:(?:com|org|edu|net)\.br|com|org|net)$/i.test(domain)) continue;
+    if ([...ignoredDiscoveryDomains].some((host) => domain === host || domain.endsWith("." + host))) continue;
+    const ids = extractCnpjsFromText(result.title + " " + result.content);
+    if (ids.length !== 1) continue;
+    const record = registry.get(ids[0]);
+    if (!record || record.cnpj !== ids[0] || !/^ativa$/i.test(record.situacaoCadastral.trim())) continue;
+    const name = record.nomeFantasia || record.razaoSocial;
+    const title = " " + normalizeName(result.title) + " ";
+    const matchesIdentity = [record.nomeFantasia, record.razaoSocial].some((value) => {
+      const normalized = normalizeName(value);
+      return normalized.length >= 4 && title.includes(" " + normalized + " ");
+    });
+    if (!matchesIdentity || !record.cnaeFiscalDescricao || !record.municipio || !record.uf) continue;
+    const classification = inferVerticalAndSubsegment(record.cnaeFiscalDescricao);
+    if (!classification) continue;
+    const { vertical, subsegment } = classification;
+    if (findDuplicate({ name, domain }, known).duplicate) continue;
+    const registryUrl = "https://brasilapi.com.br/api/cnpj/v1/" + record.cnpj;
+    const registryClaim = ("CNPJ " + record.cnpj + " ativo. Razão social: " + record.razaoSocial + ". Atividade: " + record.cnaeFiscalDescricao + ". Sede: " + record.municipio + ", " + record.uf + ", Brasil.").slice(0, 500);
+    const candidate = {
+      name: name.slice(0, 200),
+      tradeName: record.nomeFantasia.slice(0, 200),
+      domain, vertical, subsegment,
+      coreBusiness: record.cnaeFiscalDescricao.padEnd(20, " ").slice(0, 600),
+      classificationReason: ("Classificação preliminar baseada no CNAE informado no cadastro CNPJ: " + record.cnaeFiscalDescricao).slice(0, 600),
+      classificationSourceUrl: registryUrl,
       operatesInBrazil: true as const,
-      brazilOperationEvidence: brazilOperationEvidence.slice(0, 600),
-      brazilOperationSourceUrl: result.url,
-      city: detectedCity,
-      state: detectedState,
-      country: "Brasil",
-      size: "Grande",
-      employees: detectedEmployees,
-      linkedinUrl,
-      criteriaMatch: "compatible" as const,
-      criteriaReason: criteria
-        ? `Compatível com o critério pesquisado (${criteria.slice(0, 120)}).`
-        : "Compatível com as verticais prioritárias no Brasil.",
-      criteriaConfidence: 80,
-      description,
+      brazilOperationEvidence: registryClaim,
+      brazilOperationSourceUrl: registryUrl,
+      city: record.municipio, state: record.uf, country: "Brasil",
+      size: record.porte || "Não informado", employees: "Não informado", linkedinUrl: "",
+      criteriaMatch: "uncertain" as const,
+      criteriaReason: "Identidade cadastral confirmada; aderência comercial e capacidade de compra ainda precisam de evidências.",
+      criteriaConfidence: 0,
+      description: registryClaim,
       solution: "WAAP" as const,
-      apiScore: 72,
-      waapScore: 78,
-      guardicoreScore: 64,
-      breakdown: {
-        verticalFit: 16,
-        sizeComplexity: 12,
-        digitalPresence: 16,
-        transactionalChannels: 12,
-        recentSignals: 11,
-        solutionFit: 8,
-        evidenceQuality: 4,
-      },
-      recommendation:
-        "Iniciar prospecção consultiva com foco em proteção de aplicações web, APIs expostas e microssegmentação.",
+      apiScore: 0, waapScore: 0, guardicoreScore: 0,
+      breakdown: { verticalFit: 0, sizeComplexity: 0, digitalPresence: 0, transactionalChannels: 0, recentSignals: 0, solutionFit: 0, evidenceQuality: 0 },
+      recommendation: "Aguardar evidências comerciais e avaliação ICP antes de iniciar prospecção.",
       evidence: [
-        {
-          criterion: null,
-          quote: literalQuote,
-          publishedAt: result.publishedAt ?? null,
-          headcount: null,
-          kind: "fact" as const,
-          content:
-            result.content.trim().slice(0, 500) ||
-            `${companyName} identificada com operação ativa no Brasil.`,
-          sourceUrl: result.url,
-        },
+        { criterion: null, quote: registryClaim, publishedAt: null, headcount: null, kind: "fact" as const, content: registryClaim, sourceUrl: registryUrl },
       ],
-      titles: ["CISO", "CTO", "Head de Infraestrutura e Segurança"],
-      navigatorQuery: `"${companyName}" (CISO OR CTO OR "Segurança da Informação" OR Infraestrutura) Brasil`,
-      tags: ["brasil", vertical.toLowerCase().replace(/\s+/g, "-")],
+      titles: [],
+      navigatorQuery: '"' + name.slice(0, 180) + '" (CISO OR CTO OR "Segurança da Informação") Brasil',
+      tags: ["identidade-cadastral", "revisao-icp"],
     };
-
-    const parsed = analyzedCompanySchema.safeParse(candidateObj);
+    if (isForbiddenSectorCompany(candidate).forbidden) continue;
+    // Never claim that an arbitrary free-text criterion is satisfied.
+    if (criteria && !normalizeName(criteria).includes(normalizeName(name)) &&
+        !normalizeName(record.cnaeFiscalDescricao).split(" ").some((word) => word.length >= 5 && normalizeName(criteria).split(" ").includes(word))) continue;
+    const parsed = analyzedCompanySchema.safeParse(candidate);
     if (parsed.success) {
       candidates.push(parsed.data);
-      known.push({ name: companyName, domain: companyDomain });
+      known.push({ name, domain });
     }
   }
-
   return candidates;
 }
 
@@ -593,31 +500,22 @@ export async function runDailyResearch(
         .map((item) => item.value),
     ).map(sanitizeSearchResult);
 
-    // Enriquecimento oficial de CNPJ via BrasilAPI (Receita Federal) quando houver CNPJ nas fontes ou no critério
-    const detectedCnpjs = Array.from(
-      new Set(
-        extractCnpjsFromText(
-          `${criteria ?? ""} ${uniqueResults
-            .slice(0, 15)
-            .map((r) => `${r.url} ${r.title} ${r.content}`)
-            .join(" ")}`,
-        ),
-      ),
-    ).slice(0, 3);
-    if (detectedCnpjs.length > 0) {
-      const cnpjRecords = await Promise.all(
-        detectedCnpjs.map((cnpj) => fetchBrasilApiCnpj(cnpj)),
-      );
-      for (const record of cnpjRecords) {
-        if (record && /ativa/i.test(record.situacaoCadastral)) {
-          uniqueResults.unshift({
-            title: `${record.nomeFantasia} (${record.razaoSocial}) - CNPJ ${record.cnpj} | Econodata`,
-            url: `https://www.econodata.com.br/consulta-empresa/${record.cnpj}`,
-            content: `Empresa brasileira ativa registrada na Receita Federal sob CNPJ ${record.cnpj}. Razão Social: ${record.razaoSocial}. Nome Fantasia: ${record.nomeFantasia}. Atividade principal (CNAE): ${record.cnaeFiscalDescricao}. Porte: ${record.porte}. Sede: ${record.municipio}, ${record.uf}, Brasil. Sócios/Administradores: ${record.qsa.join(", ") || "Não informado"}.`,
-            provider: "brasilapi-cnpj",
-          });
-        }
-      }
+    // Verify actual CNPJs found in source content; never derive a name or domain from a headline.
+    const detectedCnpjs = Array.from(new Set(uniqueResults.flatMap((result) =>
+      extractCnpjsFromText(result.title + " " + result.content),
+    ))).slice(0, 3);
+    const registry = new Map<string, BrasilApiCnpjData>();
+    const cnpjRecords = await Promise.all(detectedCnpjs.map(fetchBrasilApiCnpj));
+    for (const record of cnpjRecords) {
+      if (!record || !/^ativa$/i.test(record.situacaoCadastral.trim())) continue;
+      registry.set(record.cnpj, record);
+      const registryClaim = ("CNPJ " + record.cnpj + " ativo. Razão social: " + record.razaoSocial + ". Atividade: " + record.cnaeFiscalDescricao + ". Sede: " + record.municipio + ", " + record.uf + ", Brasil.").slice(0, 500);
+      uniqueResults.push({
+        title: record.razaoSocial,
+        url: "https://brasilapi.com.br/api/cnpj/v1/" + record.cnpj,
+        content: registryClaim,
+        provider: "brasilapi-cnpj",
+      });
     }
 
     if (!uniqueResults.length) {
@@ -690,6 +588,7 @@ export async function runDailyResearch(
         uniqueResults,
         criteria,
         inventory,
+        registry,
       );
       if (candidates.length > 0) {
         researchLog("info", "research_deterministic_fallback_extracted", {
