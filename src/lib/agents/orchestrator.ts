@@ -34,6 +34,7 @@ import {
 } from "@/lib/intelligence-events";
 import { upsertIntelligenceEvents } from "@/lib/intelligence-repository";
 import { MultiSearchProvider } from "@/lib/providers/multi-search";
+import { fetchBrazilCyberHeadlines } from "@/lib/providers/gdelt";
 import { calculatePurchaseFitScore } from "@/lib/purchase-fit";
 import {
   AGENT_DEFINITIONS,
@@ -686,15 +687,16 @@ export async function runAgentTask(input: {
       output = { researchRunId: run.id, status: run.status };
     } else if (input.agentName === "SENTINEL") {
       const searchProvider = new MultiSearchProvider();
-      const queries = buildSentinelSearchQueries().slice(
-        0,
-        def.defaultMaxSearchesPerRun,
-      );
-      const settled = await Promise.allSettled(
-        queries.map((q) => searchProvider.search(q, 8)),
-      );
-      searchCount = queries.length;
+      const query = buildSentinelSearchQueries()[0];
+      searchCount = 2;
+      const settled = await Promise.allSettled([
+        searchProvider.search(query, 12),
+        fetchBrazilCyberHeadlines(),
+      ]);
       const parsed: IntelligenceEventRecord[] = [];
+      const sourceErrors = settled.flatMap((item) =>
+        item.status === "rejected" ? [sanitizeErrorMessage(item.reason)] : [],
+      );
       for (const item of settled) {
         if (item.status !== "fulfilled") continue;
         for (const result of item.value) {
@@ -702,42 +704,38 @@ export async function runAgentTask(input: {
           if (event) parsed.push(event);
         }
       }
-      if (parsed.length === 0 && settled.length > 0 && settled.every((item) => item.status === "rejected")) {
-        throw new Error("Fontes públicas indisponíveis; nenhuma alternativa tarifável será utilizada.");
+      if (settled.every((item) => item.status === "rejected")) {
+        throw new Error("SENTINEL: " + sourceErrors.join(" | "));
       }
       const saved = await upsertIntelligenceEvents(parsed);
       resultCount = saved.inserted + saved.updated;
-      output = { parsed: parsed.length, ...saved };
+      output = { parsed: parsed.length, sourceErrors, ...saved };
     } else if (input.agentName === "HUNTER") {
-      const pncp = await fetchPncpRfps({ daysBack: 7, maxPages: 1, now });
-      const searchProvider = new MultiSearchProvider();
-      const queries = buildHunterSearchQueries().slice(
-        0,
-        def.defaultMaxSearchesPerRun,
-      );
-      const settled = await Promise.allSettled(
-        queries.map((q) => searchProvider.search(q, 8)),
-      );
-      searchCount = queries.length;
+      // PNCP is independent of the public web index; a successful empty query is not an outage.
+      const query = buildHunterSearchQueries()[0];
+      searchCount = 4;
+      const [pncpResult, webResult] = await Promise.allSettled([
+        fetchPncpRfps({ daysBack: 7, maxPages: 3, now }),
+        new MultiSearchProvider().search(query, 12),
+      ]);
+      const pncp = pncpResult.status === "fulfilled"
+        ? pncpResult.value
+        : { events: [], errors: [sanitizeErrorMessage(pncpResult.reason)], successfulPages: 0 };
       const parsed: IntelligenceEventRecord[] = [...pncp.events];
-      for (const item of settled) {
-        if (item.status !== "fulfilled") continue;
-        for (const result of item.value) {
+      const webErrors = webResult.status === "rejected" ? [sanitizeErrorMessage(webResult.reason)] : [];
+      if (webResult.status === "fulfilled") {
+        for (const result of webResult.value) {
           const event = parseRfpFromSearchResult(result, now);
           if (event) parsed.push(event);
         }
       }
-      if (parsed.length === 0 && settled.length > 0 && settled.every((item) => item.status === "rejected")) {
-        throw new Error("Fontes públicas indisponíveis; nenhuma alternativa tarifável será utilizada.");
+      if (pncp.successfulPages === 0 && webResult.status === "rejected") {
+        throw new Error("HUNTER: " + [...pncp.errors, ...webErrors].join(" | "));
       }
       const saved = await upsertIntelligenceEvents(parsed);
       resultCount = saved.inserted + saved.updated;
-      output = {
-        pncpCount: pncp.events.length,
-        pncpErrors: pncp.errors,
-        totalParsed: parsed.length,
-        ...saved,
-      };
+      output = { pncpCount: pncp.events.length, pncpPages: pncp.successfulPages,
+        pncpErrors: pncp.errors, webErrors, totalParsed: parsed.length, ...saved };
     } else if (input.agentName === "ORACLE") {
       const res = await runOracleBackfill();
       resultCount = res.evaluated;
@@ -841,6 +839,8 @@ export async function runAgentTask(input: {
       .update(agentTasks)
       .set({
         status: "FAILED",
+        searchCount,
+        aiCallCount,
         durationMs,
         errorMessage: sanitized,
         completedAt: failedAt,
