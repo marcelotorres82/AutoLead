@@ -222,6 +222,8 @@ export function parseCyberIncidentFromSource(
   let verificationStatus: EventVerificationStatus = "UNVERIFIED";
   if (ALLEGED_INCIDENT_REGEX.test(fullText)) {
     verificationStatus = "ALLEGED";
+  } else if (result.provider === "gdelt-headline") {
+    verificationStatus = "UNVERIFIED"; // An indexed headline alone is not official confirmation.
   } else if (CONFIRMED_INCIDENT_REGEX.test(fullText)) {
     verificationStatus = "VERIFIED";
   } else if (/\.gov\.br$|cert\.br$|reuters\.com$|valor\.globo\.com$|g1\.globo\.com$/i.test(sourceDomain)) {
@@ -508,6 +510,7 @@ export async function fetchPncpRfps(options: {
 } = {}): Promise<{
   events: IntelligenceEventRecord[];
   errors: string[];
+  successfulPages: number;
 }> {
   const now = options.now ?? new Date();
   const daysBack = Math.min(30, Math.max(1, options.daysBack ?? 7));
@@ -519,9 +522,11 @@ export async function fetchPncpRfps(options: {
   const start = new Date(now.getTime() - daysBack * 86_400_000);
   const events: IntelligenceEventRecord[] = [];
   const errors: string[] = [];
+  const pageSize = 100;
+  let successfulPages = 0;
 
   for (let page = 1; page <= maxPages; page += 1) {
-    const url = `https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?dataInicial=${formatPncpDate(start)}&dataFinal=${formatPncpDate(now)}&codigoModalidadeContratacao=6&pagina=${page}&tamanhoPagina=25`;
+    const url = `https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?dataInicial=${formatPncpDate(start)}&dataFinal=${formatPncpDate(now)}&codigoModalidadeContratacao=6&pagina=${page}&tamanhoPagina=${pageSize}`;
     if (!isAllowedDirectFetchUrl(url)) {
       errors.push("URL PNCP bloqueada pela allowlist de segurança.");
       break;
@@ -531,6 +536,7 @@ export async function fetchPncpRfps(options: {
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(10_000),
       });
+      if (response.status === 204) { successfulPages += 1; break; }
       if (!response.ok) {
         errors.push(`PNCP retornou HTTP ${response.status} na página ${page}`);
         break;
@@ -538,12 +544,14 @@ export async function fetchPncpRfps(options: {
       const payload = (await response.json()) as {
         data?: PncpContratacaoItem[];
       };
-      const items = Array.isArray(payload.data) ? payload.data : [];
+      if (!Array.isArray(payload.data)) throw new Error("Resposta PNCP sem lista de contratações");
+      successfulPages += 1;
+      const items = payload.data;
       for (const item of items) {
         const parsed = parseRfpFromPncpItem(item, now);
         if (parsed) events.push(parsed);
       }
-      if (items.length < 25) break;
+      if (items.length < pageSize) break;
     } catch (error) {
       errors.push(
         `Falha ao consultar PNCP: ${error instanceof Error ? error.message : String(error)}`,
@@ -552,7 +560,7 @@ export async function fetchPncpRfps(options: {
     }
   }
 
-  return { events, errors };
+  return { events, errors, successfulPages };
 }
 
 export function buildSentinelSearchQueries(): string[] {
