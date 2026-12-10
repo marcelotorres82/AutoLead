@@ -91,7 +91,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     requiresAi: false,
     requiresTelegram: false,
     costBearing: false,
-    defaultMaxSearchesPerRun: 1,
+    defaultMaxSearchesPerRun: 2,
     defaultMaxAiCallsPerRun: 0,
   },
   HUNTER: {
@@ -108,7 +108,7 @@ export const AGENT_DEFINITIONS: Record<AgentName, AgentDefinition> = {
     requiresAi: false,
     requiresTelegram: false,
     costBearing: false,
-    defaultMaxSearchesPerRun: 1,
+    defaultMaxSearchesPerRun: 4,
     defaultMaxAiCallsPerRun: 0,
   },
   ORACLE: {
