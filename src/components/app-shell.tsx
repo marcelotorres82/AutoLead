@@ -58,6 +58,7 @@ const navGroups = [
       { href: "/crm-outbox", label: "Fila CRM", icon: Building2 },
       { href: "/verticals", label: "Verticais", icon: Tags },
       { href: "/validation", label: "Validação jurídica", icon: Search },
+      { href: "/suspects", label: "Leads suspeitos", icon: ShieldAlert },
     ],
   },
   {
