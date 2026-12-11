@@ -16,6 +16,7 @@ const protectedPrefixes = [
   "/verticals",
   "/history",
   "/backups",
+  "/suspects",
   "/settings",
 ];
 
