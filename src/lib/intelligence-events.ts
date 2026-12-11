@@ -7,6 +7,7 @@ import {
   type Solution,
 } from "@/lib/domain";
 import { sanitizeExternalText } from "@/lib/external-content";
+import { isLeakSiteTrackerDomain } from "@/lib/leak-site-sources";
 import type { SearchResult } from "@/lib/providers/types";
 import { assertSafePublicUrl } from "@/lib/security";
 
@@ -219,8 +220,12 @@ export function parseCyberIncidentFromSource(
   const publishedAt = normalizeEventDate(result.publishedAt);
   const occurredAt = extractOccurredDateFromText(fullText);
 
+  const fromLeakSiteTracker = isLeakSiteTrackerDomain(sourceDomain);
   let verificationStatus: EventVerificationStatus = "UNVERIFIED";
-  if (ALLEGED_INCIDENT_REGEX.test(fullText)) {
+  if (fromLeakSiteTracker) {
+    // A leak-site tracker republishes the criminal group's own claim: never a confirmation.
+    verificationStatus = "ALLEGED";
+  } else if (ALLEGED_INCIDENT_REGEX.test(fullText)) {
     verificationStatus = "ALLEGED";
   } else if (result.provider === "gdelt-headline") {
     verificationStatus = "UNVERIFIED"; // An indexed headline alone is not official confirmation.
@@ -271,7 +276,9 @@ export function parseCyberIncidentFromSource(
       distinctionNote:
         verificationStatus === "VERIFIED"
           ? "Confirmado por comunicado oficial ou cobertura verificada."
-          : verificationStatus === "ALLEGED"
+          : fromLeakSiteTracker
+            ? "Alegação de grupo criminoso republicada por site de vazamento; não é confirmação da organização."
+            : verificationStatus === "ALLEGED"
             ? "Alegação pública ainda sem confirmação oficial da organização."
             : "Menção pública pendente de verificação.",
     },
