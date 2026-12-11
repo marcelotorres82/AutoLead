@@ -136,7 +136,9 @@ test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem ov
   await page.goto("/agents");
   await expect(page.getByRole("heading", { name: /Agentes/ })).toBeVisible();
   await expect(
-    page.getByText(/Agendamento automático depende de um serviço externo/),
+    page.getByText(
+      /Agenda diária preparada; execução automática depende do ambiente/,
+    ),
   ).toBeVisible();
   await expect(page.getByText("ATLAS", { exact: true }).first()).toBeVisible();
   await expect(
@@ -145,9 +147,7 @@ test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem ov
   await expect(page.getByText("HUNTER", { exact: true }).first()).toBeVisible();
 
   await page.goto("/engineering");
-  await expect(
-    page.getByRole("heading", { name: /Engenharia/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Engenharia/ })).toBeVisible();
 
   // Filtros combináveis e sincronizados na URL + detalhes ICP
   await page.goto("/companies?vertical=Retail&minIcp=50");

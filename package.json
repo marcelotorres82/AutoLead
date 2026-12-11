@@ -76,7 +76,13 @@
     "vitest": "^4.0.16"
   },
   "overrides": {
+    "@oclif/core": {
+      "minimatch": "11.0.12"
+    },
     "@vercel/cli-auth": "0.4.3",
+    "@vercel/queue": {
+      "minimatch": "11.0.12"
+    },
     "@workflow/core": {
       "nanoid": "5.1.16"
     },
@@ -85,6 +91,7 @@
     },
     "@workflow/world-vercel": {
       "undici": "7.30.1"
-    }
+    },
+    "esbuild": ">=0.25.12"
   }
 }
