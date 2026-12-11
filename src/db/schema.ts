@@ -776,7 +776,7 @@ export const telegramNotifications = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     dedupeKey: text("dedupe_key").notNull(),
     chatId: text("chat_id").notNull(),
-    category: text("category").notNull(), // DAILY_DIGEST | VERIFIED_ALERT | RFP_ALERT | INCIDENT_ALERT | MANUAL_TEST
+    category: text("category").notNull(), // DAILY_DIGEST | VERIFIED_ALERT | RFP_ALERT | INCIDENT_ALERT | MANUAL_TEST | AGENT_FAILURE
     payload: jsonb("payload"),
     status: text("status").notNull().default("PENDING"), // PENDING | SENT | FAILED
     attempts: integer("attempts").notNull().default(0),

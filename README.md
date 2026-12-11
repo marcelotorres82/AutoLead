@@ -96,7 +96,7 @@ Resultados repetidos são comparados por URL de perfil ou pela combinação nome
 
 ## Pesquisa diária e Cron
 
-`vercel.json` agenda `GET /api/cron/daily-research` com `0 10 * * 1-5`. Cron usa UTC: 10:00 UTC corresponde a 07:00 em Brasília quando UTC-3. O endpoint exige `Authorization: Bearer ${CRON_SECRET}` e usa data de Brasília como chave de idempotência. A estratégia prevista é busca ampla por vertical, normalização/deduplicação, análise em lote e enriquecimento sob demanda — não 30 análises profundas dentro da mesma função.
+Os agentes são agendados em `vercel.json` (um cron por agente, horários em UTC) e, opcionalmente, em `.github/workflows/agents-schedule.yml`; a agenda completa está em `docs/atlas-operations.md`. Os endpoints exigem `Authorization: Bearer ${CRON_SECRET}` e usam a data de Brasília na chave de idempotência. A estratégia prevista é busca ampla por vertical, normalização/deduplicação, análise em lote e enriquecimento sob demanda — não 30 análises profundas dentro da mesma função.
 
 A classificação considera a principal fonte de receita ou missão institucional. Canal digital, e-commerce, aplicativo ou portal secundário não altera a vertical. A persistência rejeita pares vertical/subvertical fora da taxonomia e exige uma fonte retornada pela busca para comprovar o core business; não há fallback automático para `Other Media`.
 

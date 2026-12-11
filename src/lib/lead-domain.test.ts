@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { zodTextFormat } from "openai/helpers/zod";
+import { z } from "zod";
 import {
   aiLeadAnalysisSchema,
   buildLeadSearchQueries,
@@ -80,7 +80,7 @@ describe("pesquisa de leads", () => {
 
     expect(parsed.leads[0].employmentStatus).toBe("provável");
     expect(
-      JSON.stringify(zodTextFormat(aiLeadAnalysisSchema, "leads")),
+      JSON.stringify(z.toJSONSchema(aiLeadAnalysisSchema)),
     ).not.toContain('"format":"uri"');
   });
 });

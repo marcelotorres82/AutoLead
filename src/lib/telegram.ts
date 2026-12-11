@@ -65,7 +65,8 @@ export async function sendDeduplicatedTelegramAlert(input: {
     | "VERIFIED_ALERT"
     | "RFP_ALERT"
     | "INCIDENT_ALERT"
-    | "MANUAL_TEST";
+    | "MANUAL_TEST"
+    | "AGENT_FAILURE";
   htmlText: string;
   payload?: Record<string, unknown>;
 }): Promise<{ sent: boolean; duplicate: boolean; error?: string }> {

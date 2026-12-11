@@ -42,7 +42,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: "Content-Security-Policy",
-            value: `default-src 'self'; ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; font-src 'self' data:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://api.exa.ai https://api.telegram.org https://api.openai.com https://*.neon.tech https://*.vercel-storage.com https://*.vercel-insights.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`,
+            value: `default-src 'self'; ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; font-src 'self' data:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://api.exa.ai https://api.telegram.org https://*.neon.tech https://*.vercel-storage.com https://*.vercel-insights.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`,
           },
         ],
       },

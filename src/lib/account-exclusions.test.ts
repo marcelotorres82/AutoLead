@@ -8,13 +8,13 @@ import {
 describe("account-exclusions", () => {
   it("lê nomes e domínios, ignora comentários, linhas vazias e repetidos", () => {
     const entries = parseExclusionList(
-      "# Clientes evento\nGrupo Madero\n\ncopel.com\nhttps://www.neodent.com.br/\n  grupo   madero \nCash Me\r\n",
+      "# Contas excluídas\nGrupo Exemplo\n\nexemplo.com.br\nhttps://www.empresa-ficticia.com.br/\n  grupo   exemplo \nConta Teste\r\n",
     );
     expect(entries).toEqual([
-      { raw: "Grupo Madero", kind: "name" },
-      { raw: "copel.com", kind: "domain" },
-      { raw: "https://www.neodent.com.br/", kind: "domain" },
-      { raw: "Cash Me", kind: "name" },
+      { raw: "Grupo Exemplo", kind: "name" },
+      { raw: "exemplo.com.br", kind: "domain" },
+      { raw: "https://www.empresa-ficticia.com.br/", kind: "domain" },
+      { raw: "Conta Teste", kind: "name" },
     ]);
   });
 

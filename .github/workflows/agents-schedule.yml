@@ -1,0 +1,77 @@
+# Rodadas extras de SENTINEL (incidentes) e HUNTER (licitações) além do cron
+# diário da Vercel, que no plano Hobby só roda 1 vez por dia.
+#
+# Fica desligado até você criar, em Settings > Secrets and variables > Actions:
+#   - variável AUTOLEAD_URL   (ex.: https://prospect-radar-mu.vercel.app)
+#   - segredo  CRON_SECRET    (o mesmo valor configurado na Vercel)
+#   - segredo  VERCEL_AUTOMATION_BYPASS_SECRET (opcional, só se a proteção de
+#     implantação da Vercel bloquear a URL de produção)
+#
+# O repositório é público, então os logs também são: o passo abaixo imprime só
+# o código HTTP, nunca o corpo da resposta.
+#
+# Cota: cada rodada de SENTINEL usa 2 buscas e cada HUNTER usa 4. As rodadas
+# extras somam no máximo 16 buscas por dia, dentro da cota diária de 48.
+name: Agendamento extra dos agentes
+
+on:
+  schedule:
+    # SENTINEL: 10h, 14h, 18h e 22h de Brasília, todos os dias
+    - cron: "23 13,17,21,1 * * *"
+    # HUNTER: 13h e 17h de Brasília, dias úteis
+    - cron: "41 16,20 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: "Agente a executar"
+        required: true
+        default: SENTINEL
+        type: choice
+        options: [SENTINEL, HUNTER]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agents-schedule
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: ${{ vars.AUTOLEAD_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Escolher agente
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "agent=${{ inputs.agent }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "41 16,20 * * 1-5" ]; then
+            echo "agent=HUNTER" >> "$GITHUB_OUTPUT"
+          else
+            echo "agent=SENTINEL" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Chamar o AutoLead
+        env:
+          AUTOLEAD_URL: ${{ vars.AUTOLEAD_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          AGENT: ${{ steps.pick.outputs.agent }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET não configurado; nada a fazer."
+            exit 0
+          fi
+          args=(-sS -o /dev/null -w "%{http_code}" --max-time 90
+            -H "Authorization: Bearer ${CRON_SECRET}")
+          if [ -n "$BYPASS" ]; then
+            args+=(-H "x-vercel-protection-bypass: ${BYPASS}")
+          fi
+          status=$(curl "${args[@]}" "${AUTOLEAD_URL%/}/api/cron/atlas-dispatcher/${AGENT}")
+          echo "${AGENT}: HTTP ${status}"
+          case "$status" in
+            2*) exit 0 ;;
+            *) exit 1 ;;
+          esac
