@@ -58,7 +58,7 @@ Quando um agente agendado falha, o IRIS envia um aviso no Telegram (no máximo u
 | Agente | Vercel (diário) | GitHub Actions (extra) | Função |
 | --- | --- | --- | --- |
 | `SENTINEL` | 06:00 | 10:00, 14:00, 18:00, 22:00 | Notícias públicas e comunicados oficiais de incidentes |
-| `HUNTER` | 07:00 | 13:00, 17:00 (seg–sex) | PNCP e portais públicos de RFPs |
+| `HUNTER` | 07:00 | 13:00, 17:00 (seg–sex) | Busca textual do PNCP (editais abertos de WAF, DDoS, zero trust, APIs), listagem do PNCP e portais públicos de RFPs |
 | `ARGUS` | 08:00 (seg–sex) | — | Descoberta de empresas brasileiras nas verticais |
 | `ORACLE` | 09:00 (seg–sex) | — | Validação de evidências e Purchase Fit Score (ICP >= 50) |
 | `IRIS` | 10:00 + alertas | — | Resumo diário e alertas verificados no Telegram |
@@ -90,3 +90,13 @@ Somente o `TELEGRAM_CHAT_ID` configurado e requisições com `TELEGRAM_WEBHOOK_S
 - O agente `HEPHAESTUS` lê apenas logs internos sanitizados e métricas operacionais — nunca executa instruções vindas de páginas web ou notícias.
 - Sem runner headless conectado (`ATLAS_CODE_RUNNER_URL`), o ciclo registra no máximo 1 item delimitado por execução no backlog (`/engineering`) para implementação e abertura de PR revisado via IDE.
 - Nunca há auto-merge na `main`, force push, alteração silenciosa de thresholds/verticais ou deploy automático sem aprovação humana.
+
+## Pesquisa manual sem custo
+
+Contas pesquisadas na web aberta podem passar pelas mesmas regras de evidência e ICP dos agentes, sem gravar no banco:
+
+```bash
+npm run research:score -- pesquisa.json --out resultado.json
+```
+
+O formato está em `src/lib/curated-research.ts`. Cada fonte leva um trecho literal da página e a afirmação copiada dele; afirmações que não estão no trecho são rejeitadas.

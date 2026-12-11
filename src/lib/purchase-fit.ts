@@ -172,7 +172,7 @@ const TECHNICAL_FIT_RULES: RubricRule[] = [
   {
     id: "fit_api_waap_guardicore",
     regex:
-      /(?:api\s+security|waf\b|waap\b|ddos|bot\s+management|zero\s+trust|microssegmenta[çc][ãa]o|segmenta[çc][ãa]o\s+de\s+rede|ransomware|datacenter|data\s+center|h[íi]brid[ao]|vmware|prote[çc][ãa]o\s+de\s+apis|seguran[çc]a\s+de\s+aplica[çc][õo]es)/i,
+      /(?:api\s+security|waf\b|waap\b|web\s+application\s+firewall|firewall\s+de\s+aplica[çc][ãa]o|ddos|bot\s+management|zero\s+trust|microssegmenta[çc][ãa]o|segmenta[çc][ãa]o\s+de\s+rede|ransomware|datacenter|data\s+center|h[íi]brid[ao]|vmware|prote[çc][ãa]o\s+de\s+apis|seguran[çc]a\s+de\s+aplica[çc][õo]es)/i,
     points: 12,
     minQuality: 55,
   },
@@ -262,12 +262,18 @@ function scoreComponent(input: {
     if (!bestRule) continue;
 
     // Quality & freshness modifier (deterministic, never inflates beyond rule max)
-    const qualityFactor = item.sourceQuality >= 80 ? 1 : item.sourceQuality >= 65 ? 0.85 : 0.7;
+    const qualityFactor =
+      item.sourceQuality >= 80 ? 1 : item.sourceQuality >= 65 ? 0.85 : 0.7;
     const freshnessFactor = item.freshnessScore >= 55 ? 1 : 0.75;
     const verifiedFactor = item.verified ? 1 : 0.7;
     const awarded = Math.min(
       maxScore - total,
-      Math.max(1, Math.round(bestRule.points * qualityFactor * freshnessFactor * verifiedFactor)),
+      Math.max(
+        1,
+        Math.round(
+          bestRule.points * qualityFactor * freshnessFactor * verifiedFactor,
+        ),
+      ),
     );
 
     if (awarded <= 0) continue;
@@ -337,7 +343,9 @@ export function calculatePurchaseFitScore(input: {
   const financialCapacity = scoreComponent({
     key: "financialCapacity",
     rules:
-      sectorType === "public" ? PUBLIC_FINANCIAL_RULES : PRIVATE_FINANCIAL_RULES,
+      sectorType === "public"
+        ? PUBLIC_FINANCIAL_RULES
+        : PRIVATE_FINANCIAL_RULES,
     evidence: input.evidence,
     usedEvidenceKeys,
   });
@@ -372,10 +380,7 @@ export function calculatePurchaseFitScore(input: {
   });
 
   // Secondary allocation: unused verified facts explicitly tagged for the recommended solution
-  if (
-    technicalFit.score < technicalFit.maxScore &&
-    input.recommendedSolution
-  ) {
+  if (technicalFit.score < technicalFit.maxScore && input.recommendedSolution) {
     const bonus = scoreComponent({
       key: "technicalFit",
       rules: [],

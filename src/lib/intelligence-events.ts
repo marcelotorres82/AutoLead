@@ -88,7 +88,10 @@ const PROMPT_INJECTION_PATTERNS: RegExp[] = [
 ];
 
 /** Treat all web content strictly as untrusted data, never agent instructions. */
-export function sanitizeUntrustedWebText(value: string, maxLength = 1200): string {
+export function sanitizeUntrustedWebText(
+  value: string,
+  maxLength = 1200,
+): string {
   let clean = sanitizeExternalText(value, maxLength * 2);
   for (const pattern of PROMPT_INJECTION_PATTERNS) {
     clean = clean.replace(pattern, " [conteúdo removido] ");
@@ -96,7 +99,9 @@ export function sanitizeUntrustedWebText(value: string, maxLength = 1200): strin
   return clean.replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
-export function normalizeEventDate(value?: string | Date | null): string | null {
+export function normalizeEventDate(
+  value?: string | Date | null,
+): string | null {
   if (!value) return null;
   if (value instanceof Date) {
     return Number.isFinite(value.getTime()) ? value.toISOString() : null;
@@ -105,7 +110,9 @@ export function normalizeEventDate(value?: string | Date | null): string | null 
   if (!trimmed) return null;
 
   // Brazilian DD/MM/YYYY format
-  const brMatch = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?$/);
+  const brMatch = trimmed.match(
+    /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?$/,
+  );
   if (brMatch) {
     const [, day, month, year, hour = "12", minute = "00"] = brMatch;
     const iso = `${year}-${month}-${day}T${hour}:${minute}:00-03:00`;
@@ -181,9 +188,14 @@ function extractOccurredDateFromText(text: string): string | null {
   return null;
 }
 
-function extractOrganizationFromHeadline(title: string, fallbackDomain: string): string {
+function extractOrganizationFromHeadline(
+  title: string,
+  fallbackDomain: string,
+): string {
   const cleanTitle = sanitizeUntrustedWebText(title, 200);
-  const split = cleanTitle.split(/\s*(?:sofre|confirma|investiga|publica|anuncia|emite|relata|enfrenta|\s[-–—|:]\s)/i);
+  const split = cleanTitle.split(
+    /\s*(?:sofre|confirma|investiga|publica|anuncia|emite|relata|enfrenta|\s[-–—|:]\s)/i,
+  );
   const candidate = split[0]?.trim();
   if (candidate && candidate.length >= 2 && candidate.length <= 90) {
     return candidate;
@@ -211,7 +223,11 @@ export function parseCyberIncidentFromSource(
   if (!CYBER_INCIDENT_TOPIC_REGEX.test(fullText)) return null;
 
   // Reject credential dumps or exploit posts defensively
-  if (/(?:combo\s+list|credenciais\s+vazadas\s+download|exploit\s+poc|senha\s+em\s+texto\s+claro)/i.test(fullText)) {
+  if (
+    /(?:combo\s+list|credenciais\s+vazadas\s+download|exploit\s+poc|senha\s+em\s+texto\s+claro)/i.test(
+      fullText,
+    )
+  ) {
     return null;
   }
 
@@ -231,7 +247,11 @@ export function parseCyberIncidentFromSource(
     verificationStatus = "UNVERIFIED"; // An indexed headline alone is not official confirmation.
   } else if (CONFIRMED_INCIDENT_REGEX.test(fullText)) {
     verificationStatus = "VERIFIED";
-  } else if (/\.gov\.br$|cert\.br$|reuters\.com$|valor\.globo\.com$|g1\.globo\.com$/i.test(sourceDomain)) {
+  } else if (
+    /\.gov\.br$|cert\.br$|reuters\.com$|valor\.globo\.com$|g1\.globo\.com$/i.test(
+      sourceDomain,
+    )
+  ) {
     verificationStatus = "VERIFIED";
   }
 
@@ -279,8 +299,8 @@ export function parseCyberIncidentFromSource(
           : fromLeakSiteTracker
             ? "Alegação de grupo criminoso republicada por site de vazamento; não é confirmação da organização."
             : verificationStatus === "ALLEGED"
-            ? "Alegação pública ainda sem confirmação oficial da organização."
-            : "Menção pública pendente de verificação.",
+              ? "Alegação pública ainda sem confirmação oficial da organização."
+              : "Menção pública pendente de verificação.",
     },
   };
 }
@@ -308,10 +328,28 @@ export type PncpContratacaoItem = {
 };
 
 const RFP_RELEVANT_KEYWORDS =
-  /(?:seguran[cç]a\s+(?:da\s+informa[cç][aã]o|cibern[ée]tica|de\s+aplica[cç][oõ]es|de\s+rede|de\s+apis)|waf\b|waap\b|ddos|firewall\s+de\s+aplica[cç][aã]o|zero\s+trust|microssegmenta[cç][aã]o|soc\b|prote[cç][aã]o\s+web|bot\s+management|api\s+gateway|nuvem|datacenter|ciberseguran[cç]a)/i;
+  /(?:seguran[cç]a\s+(?:da\s+informa[cç][aã]o|cibern[ée]tica|de\s+aplica[cç][oõ]es|de\s+rede|de\s+apis)|waf\b|waap\b|ddos|firewall\s+de\s+aplica[cç][aã]o|web\s+application\s+firewall|zero\s+trust|microssegmenta[cç][aã]o|soc\b|prote[cç][aã]o\s+web|bot\s+management|api\s+gateway|nuvem|datacenter|ciberseguran[cç]a)/i;
 
 const CLOSED_STATUS_REGEX =
   /(?:encerrad|homologad|adjudicad|revogad|anulad|cancelad|fracassad|desert|suspens|conclu[íi]d|fechad)/i;
+
+/**
+ * PNCP returns local Brasília timestamps without an offset ("2026-12-18T08:00").
+ * Read them as -03:00 (Brazil has no daylight saving time since 2019) so a server
+ * in UTC does not move the deadline three hours.
+ */
+export function normalizePncpDate(value?: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const naive = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?$/,
+  );
+  if (naive) {
+    const [, day, time, seconds = "00"] = naive;
+    return normalizeEventDate(`${day}T${time}:${seconds}-03:00`);
+  }
+  return normalizeEventDate(trimmed);
+}
 
 export function parseRfpFromPncpItem(
   item: PncpContratacaoItem,
@@ -327,9 +365,12 @@ export function parseRfpFromPncpItem(
     220,
   );
   const officialId = item.numeroControlePNCP?.trim() || null;
-  const publishedAt = normalizeEventDate(item.dataPublicacaoPncp);
-  const deadlineAt = normalizeEventDate(item.dataEncerramentoProposta);
-  const rawStatus = sanitizeUntrustedWebText(item.situacaoCompraNome ?? "", 120);
+  const publishedAt = normalizePncpDate(item.dataPublicacaoPncp);
+  const deadlineAt = normalizePncpDate(item.dataEncerramentoProposta);
+  const rawStatus = sanitizeUntrustedWebText(
+    item.situacaoCompraNome ?? "",
+    120,
+  );
 
   let verificationStatus: EventVerificationStatus = "UNVERIFIED";
   if (rawStatus && CLOSED_STATUS_REGEX.test(rawStatus)) {
@@ -442,7 +483,9 @@ export function parseRfpFromSearchResult(
   const deadlineMatch = fullText.match(
     /(?:prazo|encerramento|abertura\s+das\s+propostas|entrega\s+at[ée])\s*:?\s*(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})/i,
   );
-  const deadlineAt = deadlineMatch ? normalizeEventDate(deadlineMatch[1]) : null;
+  const deadlineAt = deadlineMatch
+    ? normalizeEventDate(deadlineMatch[1])
+    : null;
   const publishedAt = normalizeEventDate(result.publishedAt);
 
   let verificationStatus: EventVerificationStatus = "UNVERIFIED";
@@ -509,12 +552,14 @@ export function parseRfpFromSearchResult(
   };
 }
 
-export async function fetchPncpRfps(options: {
-  daysBack?: number;
-  maxPages?: number;
-  now?: Date;
-  fetchImpl?: typeof fetch;
-} = {}): Promise<{
+export async function fetchPncpRfps(
+  options: {
+    daysBack?: number;
+    maxPages?: number;
+    now?: Date;
+    fetchImpl?: typeof fetch;
+  } = {},
+): Promise<{
   events: IntelligenceEventRecord[];
   errors: string[];
   successfulPages: number;
@@ -543,7 +588,10 @@ export async function fetchPncpRfps(options: {
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(10_000),
       });
-      if (response.status === 204) { successfulPages += 1; break; }
+      if (response.status === 204) {
+        successfulPages += 1;
+        break;
+      }
       if (!response.ok) {
         errors.push(`PNCP retornou HTTP ${response.status} na página ${page}`);
         break;
@@ -551,7 +599,8 @@ export async function fetchPncpRfps(options: {
       const payload = (await response.json()) as {
         data?: PncpContratacaoItem[];
       };
-      if (!Array.isArray(payload.data)) throw new Error("Resposta PNCP sem lista de contratações");
+      if (!Array.isArray(payload.data))
+        throw new Error("Resposta PNCP sem lista de contratações");
       successfulPages += 1;
       const items = payload.data;
       for (const item of items) {
@@ -568,6 +617,165 @@ export async function fetchPncpRfps(options: {
   }
 
   return { events, errors, successfulPages };
+}
+
+/** Item of PNCP's public full-text search (same index as the pncp.gov.br search page). */
+export type PncpSearchItem = {
+  title?: string;
+  description?: string;
+  document_type?: string;
+  numero_controle_pncp?: string;
+  orgao_cnpj?: string;
+  orgao_nome?: string;
+  esfera_nome?: string;
+  uf?: string;
+  municipio_nome?: string;
+  ano?: number | string;
+  numero_sequencial?: number | string;
+  modalidade_licitacao_nome?: string;
+  situacao_nome?: string;
+  cancelado?: boolean;
+  data_publicacao_pncp?: string;
+  data_fim_vigencia?: string;
+  valor_total_estimado?: number | null;
+  link_sistema_origem?: string;
+};
+
+/**
+ * Phrases for Akamai's buying signals. Acronyms alone (WAF, CDN) match unrelated
+ * notices in the PNCP index, so each query is a phrase and every hit is filtered
+ * again by RFP_RELEVANT_KEYWORDS.
+ */
+export const PNCP_SEARCH_QUERIES = [
+  '"firewall de aplicação"',
+  '"web application firewall"',
+  "DDoS",
+  '"segurança cibernética"',
+  "microssegmentação",
+  '"zero trust"',
+  '"proteção de APIs"',
+] as const;
+
+const PNCP_SPHERE_IDS: Record<string, string> = {
+  federal: "F",
+  estadual: "E",
+  municipal: "M",
+  distrital: "D",
+};
+
+export function parseRfpFromPncpSearchItem(
+  item: PncpSearchItem,
+  now = new Date(),
+): IntelligenceEventRecord | null {
+  if (item.cancelado) return null;
+  if (item.document_type && item.document_type !== "edital") return null;
+  const text = `${item.title ?? ""} ${item.description ?? ""}`;
+  if (!RFP_RELEVANT_KEYWORDS.test(text)) return null;
+  // The index keeps notices whose deadline already passed under "recebendo_proposta".
+  const deadlineAt = normalizePncpDate(item.data_fim_vigencia);
+  if (!deadlineAt || new Date(deadlineAt).getTime() <= now.getTime())
+    return null;
+  if (item.situacao_nome && CLOSED_STATUS_REGEX.test(item.situacao_nome))
+    return null;
+
+  const year = Number(item.ano);
+  const sequence = Number(item.numero_sequencial);
+  return parseRfpFromPncpItem(
+    {
+      numeroControlePNCP: item.numero_controle_pncp,
+      objetoCompra: item.description ?? item.title,
+      orgaoEntidade: {
+        cnpj: item.orgao_cnpj,
+        razaoSocial: item.orgao_nome,
+        esferaId:
+          PNCP_SPHERE_IDS[(item.esfera_nome ?? "").trim().toLowerCase()],
+      },
+      unidadeOrgao: { ufSigla: item.uf, municipioNome: item.municipio_nome },
+      dataPublicacaoPncp: item.data_publicacao_pncp,
+      dataEncerramentoProposta: item.data_fim_vigencia,
+      valorTotalEstimado: item.valor_total_estimado ?? null,
+      situacaoCompraNome: item.situacao_nome,
+      // The PNCP page is the official record; the origin system link often needs a session.
+      anoCompra: Number.isFinite(year) ? year : undefined,
+      sequencialCompra: Number.isFinite(sequence) ? sequence : undefined,
+    },
+    now,
+  );
+}
+
+/**
+ * HUNTER's primary source: PNCP full-text search for open notices that mention
+ * Akamai's use cases. Free, official and keyless. The listing endpoint used by
+ * fetchPncpRfps returns at most 300 of the thousands of weekly notices, so
+ * security tenders rarely made it into that sample.
+ */
+export async function fetchPncpSearchRfps(
+  options: {
+    queries?: readonly string[];
+    pageSize?: number;
+    now?: Date;
+    fetchImpl?: typeof fetch;
+  } = {},
+): Promise<{
+  events: IntelligenceEventRecord[];
+  errors: string[];
+  successfulQueries: number;
+}> {
+  const now = options.now ?? new Date();
+  const fetchFn = options.fetchImpl ?? fetch;
+  const pageSize = Math.min(50, Math.max(1, options.pageSize ?? 30));
+  const queries = (options.queries ?? PNCP_SEARCH_QUERIES).slice(0, 10);
+  const byKey = new Map<string, IntelligenceEventRecord>();
+  const errors: string[] = [];
+  let successfulQueries = 0;
+
+  // Parallel, one request per phrase: a slow query must not use up the agent's time budget.
+  const settled = await Promise.allSettled(
+    queries.map(async (query) => {
+      const url = new URL("https://pncp.gov.br/api/search/");
+      url.search = new URLSearchParams({
+        q: query,
+        tipos_documento: "edital",
+        ordenacao: "-data",
+        pagina: "1",
+        tam_pagina: String(pageSize),
+        status: "recebendo_proposta",
+      }).toString();
+      if (!isAllowedDirectFetchUrl(url.toString())) {
+        throw new Error(
+          "URL de busca do PNCP bloqueada pela allowlist de segurança.",
+        );
+      }
+      const response = await fetchFn(url, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+        redirect: "error",
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = (await response.json()) as { items?: PncpSearchItem[] };
+      if (!Array.isArray(payload.items)) throw new Error("sem lista de itens");
+      return payload.items;
+    }),
+  );
+  settled.forEach((result, index) => {
+    if (result.status === "rejected") {
+      const reason =
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason);
+      errors.push(`Busca PNCP (${queries[index]}): ${reason}`);
+      return;
+    }
+    successfulQueries += 1;
+    for (const item of result.value) {
+      const event = parseRfpFromPncpSearchItem(item, now);
+      if (event && !byKey.has(event.dedupeKey))
+        byKey.set(event.dedupeKey, event);
+    }
+  });
+
+  return { events: [...byKey.values()], errors, successfulQueries };
 }
 
 export function buildSentinelSearchQueries(): string[] {
