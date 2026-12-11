@@ -262,3 +262,36 @@ export function resolveCompanyName(title: string, host: string): string | null {
   }
   return null;
 }
+
+export type StoredCompanyAudit = {
+  suspect: boolean;
+  reasons: string[];
+};
+
+const DETERMINISTIC_TEMPLATE = "atua no mercado brasileiro no segmento de";
+
+/**
+ * Diz se uma empresa já salva parece ter vindo de uma página que não é empresa.
+ * Só lê; quem decide a limpeza é uma pessoa.
+ */
+export function auditStoredCompany(company: {
+  name: string;
+  domain: string | null;
+  description?: string | null;
+  sourceUrl?: string | null;
+}): StoredCompanyAudit {
+  const reasons: string[] = [];
+  const domain = (company.domain ?? "").trim().toLowerCase();
+  const url = company.sourceUrl?.trim() || (domain ? `https://${domain}/` : "");
+  if (!url) reasons.push("sem_dominio");
+  else {
+    const rejection = rejectNonCompanySource({ url, title: company.name });
+    if (rejection) reasons.push(rejection);
+  }
+  if (looksLikeQuestion(company.name) && !reasons.includes("question_title"))
+    reasons.push("question_title");
+  const fromRules = (company.description ?? "").includes(DETERMINISTIC_TEMPLATE);
+  if (fromRules && domain && !resolveCompanyName(company.name, domain))
+    reasons.push("nome_nao_confirmado_pelo_dominio");
+  return { suspect: reasons.length > 0, reasons };
+}

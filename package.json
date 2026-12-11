@@ -19,6 +19,7 @@
     "db:seed": "tsx scripts/run-seed.ts",
     "db:disqualify-out-of-scope": "tsx scripts/disqualify-out-of-scope.ts",
     "db:exclude-accounts": "tsx scripts/exclude-accounts.ts",
+    "db:audit-false-companies": "tsx scripts/audit-false-companies.ts",
     "auth:hash": "tsx scripts/hash-password.ts",
     "build:check": "next build --webpack",
     "validate:legal": "node --import tsx scripts/validate-legal.ts",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  auditStoredCompany,
   domainBrandLabel,
   registrableDomain,
   rejectNonCompanySource,
@@ -110,5 +111,31 @@ describe("nome da empresa", () => {
         "reddit.com",
       ),
     ).toBeNull();
+  });
+});
+
+describe("auditoria das empresas já salvas", () => {
+  it("marca os 4 casos dos prints e poupa empresa real", () => {
+    const description = (name: string, sector: string) =>
+      `${name} atua no mercado brasileiro no segmento de ${sector}. Texto da página.`;
+    const cases = [
+      { name: "Pq alguns homens comprometidos seguem mulheres aleatórias no ...", domain: "reddit.com" },
+      { name: "Agendamento Digital a+ em São Paulo", domain: "agendamento.amaissaude.com.br" },
+      { name: "Anatomia Sistema Reprodutor Cadela", domain: "dsw.aau.edu.et" },
+      { name: "Calculadora con poo python", domain: "es.stackoverflow.com" },
+    ];
+    for (const item of cases) {
+      expect(
+        auditStoredCompany({ ...item, description: description(item.name, "Logística") })
+          .suspect,
+      ).toBe(true);
+    }
+    expect(
+      auditStoredCompany({
+        name: "Jamef",
+        domain: "jamef.com.br",
+        description: description("Jamef", "Logística"),
+      }),
+    ).toEqual({ suspect: false, reasons: [] });
   });
 });
