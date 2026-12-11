@@ -3,6 +3,8 @@ import {
   buildSearchQueries,
   extractDeterministicCandidates,
   cronAuthorized,
+  isAutonomousDiscoveryKind,
+  isBelowIcpCompanySize,
   mergeSearchResults,
   runDailyResearch,
 } from "@/lib/research";
@@ -85,5 +87,21 @@ describe("identidade comercial Free-Only", () => {
     const candidates = extractDeterministicCandidates([official], undefined, [], registry);
     expect(candidates).toHaveLength(1);
     expect(candidates[0]).toMatchObject({name: "Varejo Exemplo", city: "Curitiba", state: "PR", employees: "Não informado", apiScore: 0, waapScore: 0, guardicoreScore: 0, criteriaMatch: "uncertain"});
+  });
+  it("descarta microempresas e empresas de pequeno porte (fora do ICP)", () => {
+    for (const porte of ["ME", "EPP", "MICRO EMPRESA", "EMPRESA DE PEQUENO PORTE"]) {
+      expect(isBelowIcpCompanySize(porte)).toBe(true);
+      expect(extractDeterministicCandidates([official], undefined, [], new Map([[cnpj, {...record, porte}]]))).toEqual([]);
+    }
+    expect(isBelowIcpCompanySize("DEMAIS")).toBe(false);
+    expect(isBelowIcpCompanySize("Não informado")).toBe(false);
+  });
+});
+
+describe("ARGUS autônomo", () => {
+  it("alimenta a fila diária a partir das execuções agendadas", () => {
+    expect(isAutonomousDiscoveryKind("daily")).toBe(true);
+    expect(isAutonomousDiscoveryKind("argus-1733900000000")).toBe(true);
+    expect(isAutonomousDiscoveryKind("manual")).toBe(false);
   });
 });
