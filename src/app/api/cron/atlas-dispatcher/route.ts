@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { runAgentTask } from "@/lib/agents/orchestrator";
+import { AgentPreflightError, runAgentTask } from "@/lib/agents/orchestrator";
 import {
   agentNames,
   getSaoPauloParts,
@@ -53,18 +53,30 @@ export async function GET(request: Request) {
       });
       results.push({ agent, status: res.status, detail: res });
     } catch (error) {
-      results.push({
-        agent,
-        status: "skipped_or_failed",
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      const status =
+        error instanceof AgentPreflightError ? "skipped" : "failed";
+      console.error(
+        JSON.stringify({
+          level: "error",
+          message: "atlas_dispatch_" + status,
+          agent,
+          error: message,
+        }),
+      );
+      results.push({ agent, status, error: message });
     }
   }
 
-  return NextResponse.json({
-    dispatchedAt: now.toISOString(),
-    saoPauloWindow: `${sp.dateStr} ${String(sp.hour).padStart(2, "0")}:00 BRT`,
-    dryRun,
-    results,
-  });
+  // A failed run must surface as an error in Vercel's cron logs instead of a silent 200.
+  const failed = results.some((result) => result.status === "failed");
+  return NextResponse.json(
+    {
+      dispatchedAt: now.toISOString(),
+      saoPauloWindow: `${sp.dateStr} ${String(sp.hour).padStart(2, "0")}:00 BRT`,
+      dryRun,
+      results,
+    },
+    { status: failed ? 500 : 200 },
+  );
 }
