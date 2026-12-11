@@ -196,7 +196,7 @@ export function parseDirectoryOrLinkedInSource(
   }
   const hostname = parsedUrl.hostname.toLowerCase().replace(/^www\./, "");
   const combined = `${result.title} ${result.content}`;
-  const employees = extractEmployeeRangeFromSnippet(combined) ?? "1.000+";
+  const employees = extractEmployeeRangeFromSnippet(combined) ?? "";
   const cnpjs = extractCnpjsFromText(`${result.url} ${combined}`);
 
   // 1. LinkedIn Company Page
@@ -234,8 +234,8 @@ export function parseDirectoryOrLinkedInSource(
       inferredDomain,
       linkedinUrl: result.url.startsWith("https://") ? result.url : "",
       employees,
-      city: "São Paulo",
-      state: "SP",
+      city: "",
+      state: "",
       cnpj: cnpjs[0],
       sourceKind: "linkedin",
     };
@@ -271,8 +271,8 @@ export function parseDirectoryOrLinkedInSource(
       inferredDomain,
       linkedinUrl: "",
       employees,
-      city: "São Paulo",
-      state: "SP",
+      city: "",
+      state: "",
       cnpj: cnpjs[0],
       sourceKind: "directory",
     };

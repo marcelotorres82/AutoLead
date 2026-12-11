@@ -26,6 +26,11 @@ import {
   verticalTaxonomy,
   type AnalyzedCompany,
 } from "@/lib/domain";
+import {
+  registrableDomain,
+  rejectNonCompanySource,
+  resolveCompanyName,
+} from "@/lib/discovery-source-filter";
 import { env } from "@/lib/env";
 import { sanitizeSearchResult } from "@/lib/external-content";
 import { GeminiAiProvider } from "@/lib/providers/gemini";
@@ -226,27 +231,30 @@ const ignoredDiscoveryDomains = new Set([
   "gov.br",
 ]);
 
-function inferVerticalAndSubsegment(
+type VerticalName = (typeof verticalNames)[number];
+type SubsegmentName = (typeof verticalTaxonomy)[VerticalName][number];
+
+/**
+ * Setor a partir do texto da fonte. Retorna null quando a fonte não descreve
+ * a atividade da empresa: sem evidência, não há setor.
+ */
+export function inferVerticalAndSubsegment(
   text: string,
-  criteria?: string,
-): {
-  vertical: (typeof verticalNames)[number];
-  subsegment: (typeof verticalTaxonomy)[(typeof verticalNames)[number]][number];
-} {
-  const combined = `${criteria ?? ""} ${text}`.toLowerCase();
-  if (/(?:advocacia|jur[ií]dic|law|advogados|escrit[oó]rio de advocacia)/i.test(combined)) {
+): { vertical: VerticalName; subsegment: SubsegmentName } | null {
+  const combined = text.toLowerCase();
+  if (/(?:escrit[oó]rio de advocacia|advogados associados|sociedade de advogados|servi[cç]os jur[ií]dicos)/i.test(combined)) {
     return {
       vertical: "Business Services",
       subsegment: "Escritórios de advocacia e serviços jurídicos",
     };
   }
-  if (/(?:publicidade|marketing|ag[eê]ncia|comunica[cç][aã]o|propaganda)/i.test(combined)) {
+  if (/(?:ag[eê]ncia de (?:publicidade|marketing|comunica[cç][aã]o|propaganda)|publicidade e propaganda)/i.test(combined)) {
     return {
       vertical: "Business Services",
       subsegment: "Agências de publicidade e marketing",
     };
   }
-  if (/(?:business services|log[ií]stica|transporte|frete|supply chain|armazenagem|entregas|frota)/i.test(combined)) {
+  if (/(?:\blog[ií]stica\b|transportadora|\bfrete\b|supply chain|armazenagem|operador log[ií]stico|gest[aã]o de frota)/i.test(combined)) {
     return {
       vertical: "Business Services",
       subsegment: "Logística",
@@ -255,28 +263,50 @@ function inferVerticalAndSubsegment(
   if (/(?:universidade|faculdade|ensino superior|centro universit[aá]rio)/i.test(combined)) {
     return { vertical: "Education", subsegment: "Universidades" };
   }
-  if (/(?:escola|col[eé]gio|k-12|ensino b[aá]sico)/i.test(combined)) {
+  if (/(?:\bescola\b|\bcol[eé]gio\b|k-12|ensino b[aá]sico|ensino fundamental|ensino m[eé]dio)/i.test(combined)) {
     return { vertical: "Education", subsegment: "Ensino básico/K-12" };
   }
-  if (/(?:educa[cç][aã]o|treinamento|curso|edtech)/i.test(combined)) {
+  if (/(?:\bedtech\b|treinamento corporativo|cursos profissionalizantes|escola t[eé]cnica)/i.test(combined)) {
     return {
       vertical: "Education",
       subsegment: "Treinamento técnico e profissional",
     };
   }
-  if (/(?:hotel|turismo|resort|viagem|hospitality|pousada|cia a[eé]rea|passagens)/i.test(combined)) {
+  if (/(?:\bhotel\b|\bhot[eé]is\b|\bresort\b|\bpousada\b|ag[eê]ncia de (?:viagens|turismo)|companhia a[eé]rea|\bcia a[eé]rea\b)/i.test(combined)) {
     return { vertical: "Hospitality", subsegment: "Hotelaria e turismo" };
   }
-  if (/(?:streaming|ott|video|v[ií]deo|broadcast|transmiss[aã]o)/i.test(combined)) {
+  if (/(?:\bstreaming\b|\bott\b|\bbroadcast(?:er|ing)?\b|\bemissora\b|canal de tv|plataforma de v[ií]deo)/i.test(combined)) {
     return { vertical: "Video Media", subsegment: "OTT" };
   }
-  if (/(?:varejo|e-commerce|ecommerce|loja|marketplace|retail|atacado|supermercado|moda|compras)/i.test(combined)) {
+  if (/(?:\bvarejo\b|\bvarejista\b|\be-?commerce\b|loja virtual|lojas f[ií]sicas|\bmarketplace\b|\bretail\b|\batacado\b|\batacadista\b|supermercados?)/i.test(combined)) {
     return { vertical: "Retail", subsegment: "Varejo e e-commerce" };
   }
-  return {
-    vertical: "Business Services",
-    subsegment: "Logística",
-  };
+  return null;
+}
+
+const brazilianStateByCity: Array<[RegExp, string, string]> = [
+  [/\bs[aã]o paulo\b/i, "São Paulo", "SP"],
+  [/\brio de janeiro\b/i, "Rio de Janeiro", "RJ"],
+  [/\bbelo horizonte\b/i, "Belo Horizonte", "MG"],
+  [/\bporto alegre\b/i, "Porto Alegre", "RS"],
+  [/\bcuritiba\b/i, "Curitiba", "PR"],
+  [/\brecife\b/i, "Recife", "PE"],
+  [/\bsalvador\b/i, "Salvador", "BA"],
+  [/\bfortaleza\b/i, "Fortaleza", "CE"],
+  [/\bbras[ií]lia\b/i, "Brasília", "DF"],
+  [/\bflorian[oó]polis\b/i, "Florianópolis", "SC"],
+  [/\bcampinas\b/i, "Campinas", "SP"],
+  [/\bgoi[aâ]nia\b/i, "Goiânia", "GO"],
+  [/\bmanaus\b/i, "Manaus", "AM"],
+  [/\bbarueri\b/i, "Barueri", "SP"],
+  [/\bjoinville\b/i, "Joinville", "SC"],
+];
+
+function detectCityFromText(text: string): { city: string; state: string } {
+  for (const [pattern, city, state] of brazilianStateByCity) {
+    if (pattern.test(text)) return { city, state };
+  }
+  return { city: "", state: "" };
 }
 
 export function extractDeterministicCandidates(
@@ -299,9 +329,9 @@ export function extractDeterministicCandidates(
     let companyName = "";
     let companyDomain = "";
     let linkedinUrl = "";
-    let detectedEmployees = "1.000+";
-    let detectedCity = "São Paulo";
-    let detectedState = "SP";
+    let detectedEmployees = "";
+    let detectedCity = "";
+    let detectedState = "";
 
     const dirOrLinkedIn = parseDirectoryOrLinkedInSource(result);
 
@@ -310,31 +340,27 @@ export function extractDeterministicCandidates(
       companyDomain = dirOrLinkedIn.inferredDomain;
       linkedinUrl = dirOrLinkedIn.linkedinUrl;
       detectedEmployees = dirOrLinkedIn.employees;
-      detectedCity = dirOrLinkedIn.city;
-      detectedState = dirOrLinkedIn.state;
+      const located = dirOrLinkedIn.city
+        ? { city: dirOrLinkedIn.city, state: dirOrLinkedIn.state }
+        : detectCityFromText(`${result.title} ${result.content}`);
+      detectedCity = located.city;
+      detectedState = located.state;
     } else {
       const isIgnored = Array.from(ignoredDiscoveryDomains).some(
         (ignored) =>
           rawDomain === ignored || rawDomain.endsWith(`.${ignored}`),
       );
       if (isIgnored) continue;
-      companyDomain = rawDomain;
-      const titleFirstPart = result.title
-        .split(/\s*[|\-–—:]\s*/)[0]
-        ?.trim();
-      const domainLabel = rawDomain
-        .split(".")[0]
-        .replace(/[-_]+/g, " ")
-        .replace(/\b\w/g, (char) => char.toUpperCase());
-      companyName =
-        titleFirstPart &&
-        titleFirstPart.length >= 2 &&
-        titleFirstPart.length <= 65 &&
-        !/^(home|in[ií]cio|sobre|quem somos|bem-vindo|portal|vagas)/i.test(
-          titleFirstPart,
-        )
-          ? titleFirstPart
-          : domainLabel;
+      if (rejectNonCompanySource(result)) continue;
+      // Nome só quando o domínio ou um sufixo societário o confirma;
+      // o título da página nunca vira nome de empresa.
+      const confirmedName = resolveCompanyName(result.title, rawDomain);
+      if (!confirmedName) continue;
+      companyName = confirmedName;
+      companyDomain = registrableDomain(rawDomain);
+      const located = detectCityFromText(`${result.title} ${result.content}`);
+      detectedCity = located.city;
+      detectedState = located.state;
     }
 
     if (!companyName || companyName.length < 2 || !companyDomain) continue;
@@ -343,10 +369,10 @@ export function extractDeterministicCandidates(
     }
 
     const combinedText = `${result.title} ${result.content}`;
-    const { vertical, subsegment } = inferVerticalAndSubsegment(
-      combinedText,
-      criteria,
-    );
+    const sector = inferVerticalAndSubsegment(combinedText);
+    // Sem atividade descrita na fonte, não há como atribuir setor.
+    if (!sector) continue;
+    const { vertical, subsegment } = sector;
     const coreBusiness = `Operação corporativa em ${vertical} (${subsegment}): ${result.title.slice(0, 180)}.`;
     const description = `${companyName} atua no mercado brasileiro no segmento de ${subsegment}. ${result.content.slice(0, 280)}`.slice(
       0,
@@ -401,7 +427,7 @@ export function extractDeterministicCandidates(
       city: detectedCity,
       state: detectedState,
       country: "Brasil",
-      size: "Grande",
+      size: "Não comprovado",
       employees: detectedEmployees,
       linkedinUrl,
       criteriaMatch: "compatible" as const,
@@ -411,17 +437,19 @@ export function extractDeterministicCandidates(
       criteriaConfidence: 80,
       description,
       solution: "WAAP" as const,
-      apiScore: 72,
-      waapScore: 78,
-      guardicoreScore: 64,
+      // Extração por regras não mede porte nem sinais: a nota começa em zero
+      // e só sobe com evidência verificada na qualificação.
+      apiScore: 0,
+      waapScore: 0,
+      guardicoreScore: 0,
       breakdown: {
-        verticalFit: 16,
-        sizeComplexity: 12,
-        digitalPresence: 16,
-        transactionalChannels: 12,
-        recentSignals: 11,
-        solutionFit: 8,
-        evidenceQuality: 4,
+        verticalFit: 0,
+        sizeComplexity: 0,
+        digitalPresence: 0,
+        transactionalChannels: 0,
+        recentSignals: 0,
+        solutionFit: 0,
+        evidenceQuality: 0,
       },
       recommendation:
         "Iniciar prospecção consultiva com foco em proteção de aplicações web, APIs expostas e microssegmentação.",
@@ -591,7 +619,11 @@ export async function runDailyResearch(
             item.status === "fulfilled",
         )
         .map((item) => item.value),
-    ).map(sanitizeSearchResult);
+    )
+      // Fóruns, perguntas, páginas de serviço e domínios estrangeiros não
+      // são fonte de empresa nova, nem para as regras nem para a IA.
+      .filter((result) => !rejectNonCompanySource(result))
+      .map(sanitizeSearchResult);
 
     // Enriquecimento oficial de CNPJ via BrasilAPI (Receita Federal) quando houver CNPJ nas fontes ou no critério
     const detectedCnpjs = Array.from(

@@ -320,8 +320,71 @@ export function isBrazilCountry(value: string): boolean {
   ].includes(normalized);
 }
 
-const brazilOperationMarkerRegex =
-  /(?:\bbrasil\b|\bbrazil\b|brasileir[ao]s?|\.com\.br\b|\.br\/|\bcnpj\b|\+55\b|acre|alagoas|amap[aá]|amazonas|bahia|cear[aá]|distrito federal|esp[ií]rito santo|goi[aá]s|maranh[aã]o|mato grosso|minas gerais|par[aá]|para[ií]ba|paran[aá]|pernambuco|piau[ií]|rio grande do (?:norte|sul)|rond[oô]nia|roraima|santa catarina|s[aã]o paulo|sergipe|tocantins|rio de janeiro|bras[ií]lia|belo horizonte|porto alegre|curitiba|recife|salvador|fortaleza|florian[oó]polis|goi[aâ]nia|manaus|bel[eé]m|campinas|joinville|blumenau|uberl[aâ]ndia|ribeir[aã]o preto|sorocaba|barueri|alphaville|osasco|santo andr[eé]|s[aã]o bernardo)/i;
+// Estados e cidades exigem palavra inteira: sem isso, "para" casava com Pará
+// e "massacre" com Acre, e qualquer texto em português ou espanhol passava.
+const brazilPlaceNames = [
+  "acre",
+  "alagoas",
+  "amap[aá]",
+  "amazonas",
+  "bahia",
+  "cear[aá]",
+  "distrito federal",
+  "esp[ií]rito santo",
+  "goi[aá]s",
+  "maranh[aã]o",
+  "mato grosso(?: do sul)?",
+  "minas gerais",
+  "pará",
+  "para[ií]ba",
+  "paran[aá]",
+  "pernambuco",
+  "piau[ií]",
+  "rio grande do (?:norte|sul)",
+  "rond[oô]nia",
+  "roraima",
+  "santa catarina",
+  "s[aã]o paulo",
+  "sergipe",
+  "tocantins",
+  "rio de janeiro",
+  "bras[ií]lia",
+  "belo horizonte",
+  "porto alegre",
+  "curitiba",
+  "recife",
+  "salvador",
+  "fortaleza",
+  "florian[oó]polis",
+  "goi[aâ]nia",
+  "manaus",
+  "bel[eé]m",
+  "campinas",
+  "joinville",
+  "blumenau",
+  "uberl[aâ]ndia",
+  "ribeir[aã]o preto",
+  "sorocaba",
+  "barueri",
+  "alphaville",
+  "osasco",
+  "santo andr[eé]",
+  "s[aã]o bernardo",
+];
+
+// Nomes exigem palavra inteira (com acentos): sem isso, "para" casava com
+// Pará e "massacre" com Acre, e qualquer texto em português ou espanhol
+// passava como evidência de operação no Brasil.
+const brazilOperationMarkerRegex = new RegExp(
+  [
+    "(?<![\\p{L}\\d])(?:brasil|brazil|brasileir[ao]s?|cnpj)(?![\\p{L}\\d])",
+    "\\.com\\.br(?![\\p{L}\\d])",
+    "\\.br\\/",
+    "\\+55(?!\\d)",
+    `(?<![\\p{L}\\d])(?:${brazilPlaceNames.join("|")})(?![\\p{L}\\d])`,
+  ].join("|"),
+  "iu",
+);
 
 export function hasBrazilOperationEvidence(
   candidate: {
