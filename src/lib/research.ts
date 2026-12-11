@@ -45,6 +45,10 @@ import { safeCompareSecrets } from "@/lib/security";
 
 const running = new Set<string>();
 
+export function isAutonomousDiscoveryKind(kind: string) {
+  return kind === "daily" || kind.startsWith("argus");
+}
+
 export function cronAuthorized(header: string | null, secret?: string) {
   if (!secret || !header) return false;
   return safeCompareSecrets(header, `Bearer ${secret}`);
@@ -269,10 +273,17 @@ function inferVerticalAndSubsegment(
   if (/(?:streaming|ott|video|v[ií]deo|broadcast|transmiss[aã]o)/i.test(combined)) {
     return { vertical: "Video Media", subsegment: "OTT" };
   }
-  if (/(?:varejo|e-commerce|ecommerce|loja|marketplace|retail|atacado|supermercado|moda|compras)/i.test(combined)) {
+  // CNAE descriptions use "Comércio varejista/atacadista de ...", not "varejo".
+  if (/(?:varejo|varejist|e-commerce|ecommerce|loja|marketplace|retail|atacado|atacadist|supermercado|hipermercado|moda|vestu[aá]rio|compras)/i.test(combined)) {
     return { vertical: "Retail", subsegment: "Varejo e e-commerce" };
   }
   return null;
+}
+
+/** Registry size classes (Receita Federal "porte") that are outside the ICP. */
+export function isBelowIcpCompanySize(porte: string | null | undefined) {
+  const value = normalizeName(porte ?? "");
+  return /^(?:me|epp|micro empresa|microempresa|empresa de pequeno porte|mei)$/.test(value);
 }
 
 /**
@@ -314,6 +325,8 @@ export function extractDeterministicCandidates(
       return normalized.length >= 4 && title.includes(" " + normalized + " ");
     });
     if (!matchesIdentity || !record.cnaeFiscalDescricao || !record.municipio || !record.uf) continue;
+    // ICP: micro and small companies (ME/EPP) have no budget for enterprise security.
+    if (isBelowIcpCompanySize(record.porte)) continue;
     const classification = inferVerticalAndSubsegment(record.cnaeFiscalDescricao);
     if (!classification) continue;
     const { vertical, subsegment } = classification;
@@ -656,7 +669,8 @@ export async function runDailyResearch(
       metadata: persisted,
     });
     activeStageId = undefined;
-    const queued = kind === "daily" ? await buildDailyLeadQueue(date) : 0;
+    // Autonomous ARGUS runs must feed the daily queue just like the legacy "daily" cron.
+    const queued = isAutonomousDiscoveryKind(kind) ? await buildDailyLeadQueue(date) : 0;
     const durationMs = Date.now() - started;
     await db
       .update(researchRuns)
