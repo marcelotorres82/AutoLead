@@ -4,11 +4,12 @@ import {
   type QualificationReport,
 } from "@/lib/high-precision";
 
-import { and, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   companies,
   dailyLeadQueue,
+  intelligenceEvents,
   opportunityScores,
   sdrIntelligence,
   verticals,
@@ -18,6 +19,14 @@ import {
   isForbiddenSectorCompany,
   isValidVerticalClassification,
 } from "@/lib/domain";
+import {
+  mergeWhyNow,
+  rankByTrigger,
+  selectBestTrigger,
+  TRIGGER_WINDOW_DAYS,
+  type TriggerEventInput,
+  type TriggerSignal,
+} from "@/lib/trigger-signals";
 
 export type DailyQueueItem = {
   id: string;
@@ -73,6 +82,50 @@ function isEligibleQueueCompany(company: {
   }).forbidden;
 }
 
+/** Most relevant dated public trigger per account in the last TRIGGER_WINDOW_DAYS. */
+async function loadRecentTriggers(
+  companyIds: string[],
+  now: Date,
+): Promise<Map<string, TriggerSignal>> {
+  const triggers = new Map<string, TriggerSignal>();
+  if (!companyIds.length) return triggers;
+  const since = new Date(now.getTime() - TRIGGER_WINDOW_DAYS * 86_400_000);
+  const rows = await getDb()
+    .select({
+      companyId: intelligenceEvents.companyId,
+      eventType: intelligenceEvents.eventType,
+      verificationStatus: intelligenceEvents.verificationStatus,
+      title: intelligenceEvents.title,
+      sourceName: intelligenceEvents.sourceName,
+      sourceUrl: intelligenceEvents.sourceUrl,
+      publishedAt: intelligenceEvents.publishedAt,
+      occurredAt: intelligenceEvents.occurredAt,
+      deadlineAt: intelligenceEvents.deadlineAt,
+    })
+    .from(intelligenceEvents)
+    .where(
+      and(
+        inArray(intelligenceEvents.companyId, companyIds),
+        or(
+          gte(intelligenceEvents.occurredAt, since),
+          gte(intelligenceEvents.publishedAt, since),
+        ),
+      ),
+    );
+  const byCompany = new Map<string, TriggerEventInput[]>();
+  for (const row of rows) {
+    if (!row.companyId) continue;
+    const list = byCompany.get(row.companyId) ?? [];
+    list.push(row);
+    byCompany.set(row.companyId, list);
+  }
+  for (const [companyId, events] of byCompany) {
+    const best = selectBestTrigger(events, now);
+    if (best) triggers.set(companyId, best);
+  }
+  return triggers;
+}
+
 export async function buildDailyLeadQueue(
   date = dateInSaoPaulo(),
   limit = 30,
@@ -108,6 +161,8 @@ export async function buildDailyLeadQueue(
         eq(verticals.active, true),
         eq(companies.qualificationStatus, "READY"),
         or(isNull(companies.cooldownUntil), lte(companies.cooldownUntil, now)),
+        // Accounts excluded by the user (already worked, event clients, etc.) stay out until the date.
+        or(isNull(companies.exclusionUntil), lt(companies.exclusionUntil, date)),
       ),
     )
     .orderBy(
@@ -118,7 +173,8 @@ export async function buildDailyLeadQueue(
 
   const perVerticalLimit = Math.max(2, Math.ceil(limit / 5));
   const verticalCounts = new Map<string, number>();
-  const selected = candidates
+  // Gates first (taxonomy, ICP >= 50, financial evidence); triggers only reorder survivors.
+  const qualified = candidates
     .filter(isEligibleQueueCompany)
     .filter(
       (candidate) =>
@@ -126,7 +182,12 @@ export async function buildDailyLeadQueue(
         candidate.purchaseFitScore !== undefined &&
         candidate.purchaseFitScore >= 50 &&
         candidate.hasFinancialEvidence === true,
-    )
+    );
+  const triggers = await loadRecentTriggers(
+    qualified.map((candidate) => candidate.companyId),
+    now,
+  );
+  const selected = rankByTrigger(qualified, triggers)
     .filter((candidate) => {
       const key = candidate.verticalId ?? "unclassified";
       const count = verticalCounts.get(key) ?? 0;
@@ -149,7 +210,7 @@ export async function buildDailyLeadQueue(
         opportunityScore: candidate.opportunityScore,
         confidenceScore: candidate.confidenceScore,
         recommendedSolution: candidate.recommendedSolution,
-        whyNow: candidate.whyNow,
+        whyNow: mergeWhyNow(candidate.trigger, candidate.whyNow),
       })
       .onConflictDoNothing({
         target: [dailyLeadQueue.queueDate, dailyLeadQueue.companyId],

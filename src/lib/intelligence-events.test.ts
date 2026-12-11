@@ -161,4 +161,21 @@ describe("intelligence-events (SENTINEL & HUNTER)", () => {
     expect(parsedSearch?.verificationStatus).toBe("OPEN");
     expect(parsedSearch?.estimatedValue).toBe(1_200_000);
   });
+
+  it("trata registro de rastreador de site de vazamento como alegado, mesmo com 'confirmou' no texto", () => {
+    const leak = parseCyberIncidentFromSource(
+      {
+        title: "Varejo Sul listada por grupo de ransomware",
+        url: "https://www.ransomware.live/victim/varejo-sul",
+        content:
+          "O grupo confirmou o ataque ransomware e publicou amostras de dados da vítima.",
+        publishedAt: "2026-12-05T10:00:00.000Z",
+        provider: "exa",
+      },
+      fixedNow,
+    );
+    expect(leak).not.toBeNull();
+    expect(leak?.verificationStatus).toBe("ALLEGED");
+    expect(String(leak?.metadata?.distinctionNote)).toMatch(/grupo criminoso/);
+  });
 });
