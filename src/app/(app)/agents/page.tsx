@@ -277,7 +277,7 @@ export default function AgentsPage() {
       </div>
 
       {data ? (
-        <div className="mb-5 grid gap-4 md:grid-cols-3">
+        <div className="mb-5 grid gap-4 md:grid-cols-2">
           <Card>
             <CardContent className="space-y-2 pt-4 text-xs">
               <div className="flex justify-between">
@@ -310,26 +310,6 @@ export default function AgentsPage() {
               />
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Máximo por execução: {data.usage.limits.maxAiCallsPerRun} chamadas
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="space-y-2 pt-4 text-xs">
-              <div className="flex justify-between">
-                <span>Orçamento mensal estimado</span>
-                <strong>
-                  US$ {data.usage.monthlyCostUsd.toFixed(2)} / US${" "}
-                  {data.usage.limits.monthlyBudgetUsd.toFixed(2)}
-                </strong>
-              </div>
-              <Progress
-                value={Math.round(data.usage.monthlyCostUsd * 100)}
-                max={Math.max(1, Math.round(data.usage.limits.monthlyBudgetUsd * 100))}
-                color="bg-amber-500"
-              />
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Quotas conservadoras aplicadas automaticamente sem telemetria de
-                billing.
               </p>
             </CardContent>
           </Card>
@@ -401,11 +381,10 @@ export default function AgentsPage() {
                   </p>
                   <p>
                     <span className="text-slate-500 dark:text-slate-400">
-                      Resultados / Duração / Custo:
+                      Resultados / Duração:
                     </span>{" "}
                     {agent.lastResultCount} ·{" "}
-                    {agent.lastDurationMs ? `${agent.lastDurationMs}ms` : "—"} ·
-                    US$ {agent.monthlyCostUsd.toFixed(2)}
+                    {agent.lastDurationMs ? `${agent.lastDurationMs}ms` : "—"}
                   </p>
                 </div>
 

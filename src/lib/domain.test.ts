@@ -6,7 +6,6 @@ import {
   normalizeDomain,
   normalizeName,
   nameSimilarity,
-  lushaMetrics,
   countsTowardGoal,
   aiBatchResultSchema,
   aiBatchAnalysisSchema,
@@ -164,12 +163,6 @@ describe("metas", () =>
     expect(countsTowardGoal("Nova")).toBe(false);
     expect(countsTowardGoal("Pausada")).toBe(true);
   }));
-describe("Lusha", () =>
-  it("calcula alerta", () =>
-    expect(lushaMetrics(260, 300)).toMatchObject({
-      remaining: 40,
-      alert: 85,
-    })));
 
 describe("Validação de Core Business e Exclusão de Setores", () => {
   it("rejeita explicitamente empresas do setor financeiro, adquirentes e bancos", () => {

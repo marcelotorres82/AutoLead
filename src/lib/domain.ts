@@ -493,17 +493,6 @@ export function findDuplicate(
 export function countsTowardGoal(status: CompanyStatus) {
   return status !== "Nova";
 }
-export function lushaMetrics(used: number, limit: number) {
-  const percent =
-    limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 100;
-  return {
-    used,
-    limit,
-    remaining: Math.max(0, limit - used),
-    percent,
-    alert: percent >= 95 ? 95 : percent >= 85 ? 85 : percent >= 70 ? 70 : null,
-  };
-}
 
 export const forbiddenBrandNames = new Set([
   "stone",

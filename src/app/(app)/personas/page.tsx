@@ -15,7 +15,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { lushaMetrics } from "@/lib/domain";
 import { safeExternalHref } from "@/lib/utils";
 export default function PersonasPage() {
   const {
@@ -24,12 +23,9 @@ export default function PersonasPage() {
     researchRuns,
     addPersona,
     updatePersonaReview,
-    lushaUsed,
-    setLushaUsed,
   } = useDemoStore();
   const [open, setOpen] = useState(false);
   const [reviewingId, setReviewingId] = useState<string>();
-  const lusha = lushaMetrics(lushaUsed, 300);
   const companiesById = useMemo(
     () => new Map(companies.map((company) => [company.id, company])),
     [companies],
@@ -67,7 +63,7 @@ export default function PersonasPage() {
     <>
       <PageHeading
         title="Personas"
-        description="Contatos encontrados manualmente, sem consultas automáticas ao LinkedIn ou Lusha."
+        description="Contatos encontrados manualmente, sem consultas automáticas ao LinkedIn."
         action={
           <Button onClick={() => setOpen(!open)}>
             <Plus className="size-4" />
@@ -141,8 +137,8 @@ export default function PersonasPage() {
           </CardContent>
         </Card>
       ) : null}
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <div className="grid gap-5">
+        <Card>
           <CardHeader>
             <CardTitle>Personas cadastradas</CardTitle>
           </CardHeader>
@@ -259,46 +255,6 @@ export default function PersonasPage() {
                 </div>
               </article>
             ))}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Controle Lusha · mês atual</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold">{lusha.remaining}</p>
-            <p className="text-sm text-slate-500">créditos restantes</p>
-            <p className="mt-3 text-xs leading-5 text-slate-500">
-              Use créditos somente depois de validar a pessoa no Sales Navigator
-              e aprová-la nesta tela. A integração continua manual.
-            </p>
-            <label className="mt-5 block text-sm">
-              Créditos utilizados
-              <Input
-                className="mt-1"
-                type="number"
-                min="0"
-                max="300"
-                defaultValue={lushaUsed}
-                onBlur={async (e) => {
-                  try {
-                    await setLushaUsed(Number(e.target.value));
-                    toast.success("Consumo da Lusha atualizado");
-                  } catch (error) {
-                    toast.error(
-                      error instanceof Error
-                        ? error.message
-                        : "Falha ao atualizar consumo",
-                    );
-                  }
-                }}
-              />
-            </label>
-            {lusha.alert ? (
-              <div className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-                Alerta: consumo atingiu {lusha.alert}% do limite mensal.
-              </div>
-            ) : null}
           </CardContent>
         </Card>
       </div>
