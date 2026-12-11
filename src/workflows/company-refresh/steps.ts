@@ -11,9 +11,16 @@ export async function refreshCompanyWebsiteStep(
   runId: string,
 ) {
   "use step";
+  // A qualificação depende de busca e IA externas; a leitura do site não.
+  // Uma falha na primeira não pode impedir a segunda.
+  let qualificationError: string | null = null;
   try {
     await refreshCompanyQualification(companyId);
-    return await withResearchStage(
+  } catch (error) {
+    qualificationError = error instanceof Error ? error.message : String(error);
+  }
+  try {
+    const result = await withResearchStage(
       {
         researchRunId: runId,
         companyId,
@@ -31,6 +38,12 @@ export async function refreshCompanyWebsiteStep(
         },
       }),
     );
+    return qualificationError
+      ? {
+          ...result,
+          errors: [...result.errors, `Qualificação não atualizada: ${qualificationError}`],
+        }
+      : result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/sem domínio|privado|Protocolo|inválido|não permitido/i.test(message))

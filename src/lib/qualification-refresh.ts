@@ -16,13 +16,15 @@ import {
 } from "@/lib/high-precision";
 import { calculatePurchaseFitScore } from "@/lib/purchase-fit";
 import { ExaSearchProvider } from "@/lib/providers/exa";
+import { MultiSearchProvider } from "@/lib/providers/multi-search";
 import { GeminiAiProvider } from "@/lib/providers/gemini";
 import { sanitizeSearchResult } from "@/lib/external-content";
 import { normalizeDomain } from "@/lib/domain";
 /** Refresh all business evidence, not just the public site's framework fingerprints. */
 export async function refreshCompanyQualification(companyId: string) {
-  if (!env.EXA_API_KEY || !env.GEMINI_API_KEY)
-    throw new Error("Integrações de pesquisa incompletas");
+  // Exa é opcional: sem chave, usa a busca pública gratuita.
+  if (!env.GEMINI_API_KEY)
+    throw new Error("Integrações de pesquisa incompletas: GEMINI_API_KEY ausente");
   const db = getDb();
   const [company] = await db
     .select()
@@ -35,7 +37,9 @@ export async function refreshCompanyQualification(companyId: string) {
     unknown
   > & { qualification?: QualificationReport };
   const policy = metadata.qualification?.policy ?? defaultPrecisionPolicy;
-  const search = new ExaSearchProvider();
+  const search = env.EXA_API_KEY
+    ? new ExaSearchProvider()
+    : new MultiSearchProvider();
   const name = JSON.stringify(company.name);
   const year = new Date().getFullYear();
   const queries = [

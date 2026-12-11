@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { zodTextFormat } from "openai/helpers/zod";
+import { z } from "zod";
 import {
   calculateScore,
   findDuplicate,
@@ -57,9 +57,9 @@ describe("IA", () => {
     expect(
       aiBatchResultSchema.parse({ companies: demoCompanies }).companies,
     ).toHaveLength(4));
-  it("gera schema compatível com Structured Outputs", () =>
+  it("gera JSON Schema sem format uri para saída estruturada", () =>
     expect(
-      JSON.stringify(zodTextFormat(aiBatchAnalysisSchema, "batch")),
+      JSON.stringify(z.toJSONSchema(aiBatchAnalysisSchema)),
     ).not.toContain('"format":"uri"'));
 });
 describe("taxonomia comercial", () => {

@@ -560,6 +560,38 @@ async function runHephaestusReview(): Promise<{ createdItems: number }> {
   return { createdItems: 1 };
 }
 
+/**
+ * Avisa no Telegram quando um agente agendado falha, no máximo uma vez por
+ * agente por dia. O Hobby da Vercel guarda logs por só 1 hora, então sem isso
+ * uma falha das 6h passa despercebida. Nunca lança erro: o alerta é opcional.
+ */
+export async function notifyAgentFailure(
+  agentName: AgentName,
+  displayName: string,
+  errorMessage: string,
+  failedAt: Date = new Date(),
+) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return { sent: false };
+  try {
+    const { sendDeduplicatedTelegramAlert } = await import("@/lib/telegram");
+    const { escapeTelegramHtml } = await import("@/lib/providers/telegram");
+    const result = await sendDeduplicatedTelegramAlert({
+      dedupeKey: `agent-failure:${agentName}:${dateInSaoPaulo(failedAt)}`,
+      chatId: env.TELEGRAM_CHAT_ID,
+      category: "AGENT_FAILURE",
+      htmlText: [
+        `⚠️ <b>${escapeTelegramHtml(displayName)}</b> falhou na execução de hoje.`,
+        escapeTelegramHtml(errorMessage.slice(0, 300)),
+        "Detalhes em /agents no AutoLead.",
+      ].join("\n"),
+      payload: { agentName },
+    });
+    return { sent: result.sent };
+  } catch {
+    return { sent: false };
+  }
+}
+
 export async function runAgentTask(input: {
   agentName: AgentName;
   dryRun?: boolean;
@@ -879,6 +911,10 @@ export async function runAgentTask(input: {
       entityId: task.id,
       metadata: { agentName: input.agentName, error: sanitized },
     });
+
+    if (!dryRun) {
+      await notifyAgentFailure(input.agentName, def.displayName, sanitized, failedAt);
+    }
 
     throw new Error(sanitized);
   }

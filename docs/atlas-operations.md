@@ -47,43 +47,24 @@ DATABASE_URL="postgres://STAGING_URL" npm run db:seed
 
 ## 4. Agendamento Multiagente (`America/Sao_Paulo`)
 
-O cron legado `GET /api/cron/daily-research` (`0 10 * * 1-5` em `vercel.json`, equivalente a 07:00 BRT em dias úteis) é **preservado integralmente** até a homologação da nova agenda.
+Fonte da verdade: `vercel.json` (1 execução por dia por agente no plano Hobby, com folga de até 59 minutos) e `.github/workflows/agents-schedule.yml` (rodadas extras de SENTINEL e HUNTER, desligadas até existir a variável `AUTOLEAD_URL` e o segredo `CRON_SECRET` no GitHub). O antigo `/api/cron/daily-research` não é mais agendado.
 
-Como planos básicos da Vercel podem não suportar cron horário, utilize um agendador externo autenticado (cron-job.org, GitHub Actions, Cloud Scheduler ou host persistente) apontando para `/api/cron/atlas-dispatcher` de hora em hora:
+Fins de semana: ARGUS, HUNTER e ORACLE ficam pausados (`WEEKEND_PAUSED_AGENTS`); o monitoramento de incidentes segue.
 
-O dispatcher não é executado por si só. Até que o scheduler externo seja
-configurado e validado, as janelas mostradas na interface são apenas horários
-calculados; elas não comprovam que haverá uma execução automática. O status
-`idle` significa que o agente não está executando no momento, não que o cron
-esteja ativo.
+Quando um agente agendado falha, o IRIS envia um aviso no Telegram (no máximo um por agente por dia), porque o Hobby guarda logs por só 1 hora.
 
-### Agenda padrão em `America/Sao_Paulo`
+### Agenda em `America/Sao_Paulo`
 
-| Agente | Janela BRT | Função |
-| --- | --- | --- |
-| `SENTINEL` | A cada hora | Notícias públicas e comunicados oficiais de incidentes |
-| `HUNTER` | 06:00 | PNCP, Compras.gov.br e portais públicos de RFPs |
-| `ARGUS` | 07:00 e 12:00 (seg–sex) | Descoberta de empresas brasileiras nas 9 verticais |
-| `ORACLE` | 07:00 e 12:00 (seg–sex) | Validação de evidências e Purchase Fit Score (ICP >= 50) |
-| `IRIS` | 08:00 (seg–sex) + alertas | Resumo diário e alertas verificados no Telegram |
-| `ATLAS` | 18:00 | Consolidação de saúde, leases e métricas |
-| `HEPHAESTUS` / `AEGIS_HERMES` | 22:00 | Revisão de erros sanitizados, quotas e backlog isolado |
-
-### Comandos copy/paste (Dry-run e Execução Real)
-
-```bash
-# Testar dispatcher em modo dry-run (sem chamadas externas nem notificações)
-curl -H "Authorization: Bearer $CRON_SECRET" \
-  "https://SEU_DOMINIO/api/cron/atlas-dispatcher?dryRun=true"
-
-# Executar um agente específico em dry-run
-curl -H "Authorization: Bearer $CRON_SECRET" \
-  "https://SEU_DOMINIO/api/cron/atlas-dispatcher?agent=HUNTER&dryRun=true"
-
-# Disparo horário real (usado pelo agendador externo)
-curl -H "Authorization: Bearer $CRON_SECRET" \
-  "https://SEU_DOMINIO/api/cron/atlas-dispatcher"
-```
+| Agente | Vercel (diário) | GitHub Actions (extra) | Função |
+| --- | --- | --- | --- |
+| `SENTINEL` | 06:00 | 10:00, 14:00, 18:00, 22:00 | Notícias públicas e comunicados oficiais de incidentes |
+| `HUNTER` | 07:00 | 13:00, 17:00 (seg–sex) | PNCP e portais públicos de RFPs |
+| `ARGUS` | 08:00 (seg–sex) | — | Descoberta de empresas brasileiras nas verticais |
+| `ORACLE` | 09:00 (seg–sex) | — | Validação de evidências e Purchase Fit Score (ICP >= 50) |
+| `IRIS` | 10:00 + alertas | — | Resumo diário e alertas verificados no Telegram |
+| `ATLAS` | 18:00 | — | Consolidação de saúde, leases e métricas |
+| `HEPHAESTUS` | 21:00 | — | Revisão de erros sanitizados e backlog isolado |
+| `AEGIS_HERMES` | 22:00 | — | Quotas |
 
 ## 5. Quotas, Limites e Pausa de Emergência
 

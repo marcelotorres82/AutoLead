@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { env } from "@/lib/env";
 import {
   GeminiAiProvider,
+  geminiBackoffMs,
   geminiResponseJsonSchema,
+  isTransientGeminiStatus,
 } from "@/lib/providers/gemini";
 
 const originalKey = env.GEMINI_API_KEY;
@@ -259,4 +261,46 @@ describe("Gemini", () => {
     expect(analyzed[0].evidence[0].quote).toBeNull();
     expect(analyzed[0].evidence[0].headcount).toBeNull();
   });
+  it("trata sobrecarga como transitória e espera entre 50% e 100% da base", () => {
+    expect([429, 500, 502, 503, 504].every(isTransientGeminiStatus)).toBe(true);
+    expect(isTransientGeminiStatus(400)).toBe(false);
+    expect(isTransientGeminiStatus(404)).toBe(false);
+    expect(geminiBackoffMs(0, () => 0)).toBe(500);
+    expect(geminiBackoffMs(0, () => 1)).toBe(1_000);
+    expect(geminiBackoffMs(5, () => 1)).toBe(4_000);
+  });
+
+  it("com 503 pula o formato alternativo e vai direto ao próximo modelo", async () => {
+    env.GEMINI_API_KEY = "test-key";
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes("gemini-3.5-flash-lite:")
+          ? new Response(
+              JSON.stringify({ error: { message: "high demand" } }),
+              { status: 503 },
+            )
+          : new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: {
+                      parts: [{ text: JSON.stringify({ companies: [] }) }],
+                    },
+                  },
+                ],
+              }),
+              { status: 200 },
+            ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const analyzed = await new GeminiAiProvider().analyzeBatch([
+      { title: "Fonte 1", url: "https://example.com/1", content: "Conteúdo" },
+    ]);
+
+    expect(analyzed).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("gemini-3.5-flash:");
+  }, 10_000);
 });

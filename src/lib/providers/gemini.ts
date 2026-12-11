@@ -399,6 +399,29 @@ function candidateModels() {
   return Array.from(new Set([configured, ...fallbacks].filter(Boolean)));
 }
 
+// As funções da Vercel são cortadas em 60 s. Sem um teto, 2 modelos × 2
+// formatos × 22 s estouravam esse limite quando o Gemini estava sobrecarregado.
+export const GEMINI_TIME_BUDGET_MS = 45_000;
+const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+export function isTransientGeminiStatus(status: number) {
+  return TRANSIENT_STATUSES.has(status);
+}
+
+/** Espera curta com variação aleatória antes de tentar o próximo modelo. */
+export function geminiBackoffMs(attempt: number, random: () => number = Math.random) {
+  const base = Math.min(4_000, 1_000 * 2 ** attempt);
+  return Math.round(base / 2 + random() * (base / 2));
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function remainingMs(deadline: number) {
+  return deadline - Date.now();
+}
+
 function supportsZeroThinkingBudget(model: string) {
   return model.startsWith("gemini-2.5");
 }
@@ -466,9 +489,15 @@ export class GeminiAiProvider implements AiProvider {
   ) {
     const models = candidateModels();
     const attemptErrors: string[] = [];
+    const deadline = Date.now() + GEMINI_TIME_BUDGET_MS;
+    let transientCount = 0;
 
-    for (const model of models) {
+    modelLoop: for (const model of models) {
       for (const useSchema of [true, false]) {
+        if (remainingMs(deadline) < 3_000) {
+          attemptErrors.push("tempo limite do Gemini esgotado");
+          break modelLoop;
+        }
         try {
           const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
           const generationConfig: Record<string, unknown> = {
@@ -507,7 +536,9 @@ export class GeminiAiProvider implements AiProvider {
               ],
               generationConfig,
             }),
-            signal: AbortSignal.timeout(22_000),
+            signal: AbortSignal.timeout(
+              Math.min(22_000, remainingMs(deadline)),
+            ),
           });
           const raw = await response.text();
           if (!response.ok) {
@@ -525,6 +556,13 @@ export class GeminiAiProvider implements AiProvider {
             );
             attemptErrors.push(err.message);
             if (response.status === 404) {
+              break;
+            }
+            if (isTransientGeminiStatus(response.status)) {
+              // Sobrecarga não depende do formato da resposta: espera um pouco
+              // e passa para o próximo modelo em vez de repetir o mesmo.
+              const wait = geminiBackoffMs(transientCount++);
+              if (remainingMs(deadline) > wait + 3_000) await sleep(wait);
               break;
             }
             continue;
@@ -557,8 +595,14 @@ export class GeminiAiProvider implements AiProvider {
     if (!apiKey) throw new Error("GEMINI_API_KEY não configurada");
     const models = candidateModels();
     let lastError: Error | undefined;
+    const deadline = Date.now() + GEMINI_TIME_BUDGET_MS;
+    let transientCount = 0;
 
     for (const model of models) {
+      if (remainingMs(deadline) < 3_000) {
+        lastError ??= new Error("Tempo limite do Gemini esgotado na pesquisa de leads");
+        break;
+      }
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
         const generationConfig: Record<string, unknown> = {
@@ -593,20 +637,23 @@ export class GeminiAiProvider implements AiProvider {
             ],
             generationConfig,
           }),
-          signal: AbortSignal.timeout(35_000),
+          signal: AbortSignal.timeout(
+            Math.min(35_000, remainingMs(deadline)),
+          ),
         });
         const raw = await response.text();
         if (!response.ok) {
           const err = new Error(
             `Gemini (${model}) retornou ${response.status} na pesquisa de leads`,
           );
-          if (
-            response.status === 503 ||
-            response.status === 429 ||
-            response.status === 404 ||
-            response.status === 500
-          ) {
+          if (response.status === 404) {
             lastError = err;
+            continue;
+          }
+          if (isTransientGeminiStatus(response.status)) {
+            lastError = err;
+            const wait = geminiBackoffMs(transientCount++);
+            if (remainingMs(deadline) > wait + 3_000) await sleep(wait);
             continue;
           }
           throw err;

@@ -39,7 +39,7 @@ test("login, proteção de rota e alerta Google OAuth", async ({ browser }) => {
   await unauthPage.goto("/login?error=google_unauthorized");
   await expect(
     unauthPage.getByText(
-      /Apenas marcelotorres1982@gmail\.com possui permissão/,
+      /não está autorizada a acessar o AutoLead/,
     ),
   ).toBeVisible();
   await unauthContext.close();

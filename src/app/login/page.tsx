@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 
 const oauthErrorMessages: Record<string, string> = {
   google_unauthorized:
-    "Acesso negado: esta conta Google não está autorizada. Apenas marcelotorres1982@gmail.com possui permissão de acesso.",
+    "Acesso negado: esta conta Google não está autorizada a acessar o AutoLead.",
   google_not_configured:
     "O login com Google ainda não está configurado nas variáveis de ambiente (GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET).",
   google_access_denied: "A autenticação com o Google foi cancelada.",
@@ -148,8 +148,7 @@ export default function LoginPage() {
           {isDevelopment ? (
             <div className="mt-5 rounded-lg border border-[#38bdf8]/30 bg-[#38bdf8]/10 p-3 text-xs text-slate-200">
               <strong>Modo demonstração:</strong> use as credenciais preenchidas
-              ou o login Google configurado para{" "}
-              <code>marcelotorres1982@gmail.com</code>.
+              ou o login Google da conta autorizada.
             </div>
           ) : null}
         </CardContent>
