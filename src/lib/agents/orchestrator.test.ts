@@ -6,7 +6,9 @@ import {
   computeNextRunIso,
   GLOBAL_DEFAULT_LIMITS,
   hasRequiredAgentIntegrations,
+  isPausedForWeekend,
   selectAgentsDueForWindow,
+  WEEKEND_PAUSED_AGENTS,
 } from "@/lib/agents/registry";
 import {
   computeAverageIcp,
@@ -51,7 +53,10 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
   });
 
   it("calcula a próxima execução diária, inclusive no fim de semana", () => {
-    expect(computeNextRunIso("ARGUS", new Date("2026-12-11T12:00:00-03:00"))).toBe("2026-12-12T11:00:00.000Z");
+    // ARGUS pausa no fim de semana: depois de sexta, a próxima execução é segunda.
+    expect(computeNextRunIso("ARGUS", new Date("2026-12-11T12:00:00-03:00"))).toBe("2026-12-14T11:00:00.000Z");
+    // SENTINEL segue ativo no sábado.
+    expect(computeNextRunIso("SENTINEL", new Date("2026-12-11T12:00:00-03:00"))).toBe("2026-12-12T09:00:00.000Z");
     expect(computeNextRunIso("ORACLE", new Date("2026-12-11T08:00:00-03:00"))).toBe("2026-12-11T12:00:00.000Z");
   });
 
@@ -104,5 +109,23 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
     expect(res.positive).toBe(2);
     expect(res.total).toBe(4);
     expect(res.rate).toBe(50);
+  });
+
+  it("pausa a pesquisa de leads no fim de semana e mantém a de incidentes", () => {
+    expect([...WEEKEND_PAUSED_AGENTS].sort()).toEqual(["ARGUS", "HUNTER", "ORACLE"]);
+    const saturday = new Date("2026-12-12T08:00:00-03:00");
+    const sunday = new Date("2026-12-13T23:30:00-03:00");
+    const monday = new Date("2026-12-14T08:00:00-03:00");
+    for (const agent of ["ARGUS", "HUNTER", "ORACLE"] as const) {
+      expect(isPausedForWeekend(agent, saturday)).toBe(true);
+      expect(isPausedForWeekend(agent, sunday)).toBe(true);
+      expect(isPausedForWeekend(agent, monday)).toBe(false);
+    }
+    for (const agent of ["SENTINEL", "IRIS", "ATLAS", "HEPHAESTUS", "AEGIS_HERMES"] as const) {
+      expect(isPausedForWeekend(agent, saturday)).toBe(false);
+    }
+    // O fuso de São Paulo decide o dia, não o UTC.
+    expect(isPausedForWeekend("ARGUS", new Date("2026-12-12T02:30:00Z"))).toBe(false); // sexta 23:30 BRT
+    expect(isPausedForWeekend("ARGUS", new Date("2026-12-12T03:30:00Z"))).toBe(true); // sábado 00:30 BRT
   });
 });

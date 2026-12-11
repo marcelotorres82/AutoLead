@@ -3,6 +3,7 @@ import { runAgentTask } from "@/lib/agents/orchestrator";
 import {
   agentNames,
   getSaoPauloParts,
+  isPausedForWeekend,
   selectAgentsDueForWindow,
   type AgentName,
 } from "@/lib/agents/registry";
@@ -44,6 +45,14 @@ export async function GET(request: Request) {
   }> = [];
 
   for (const agent of targets) {
+    if (isPausedForWeekend(agent, now)) {
+      results.push({
+        agent,
+        status: "skipped_weekend",
+        detail: "Pesquisa de leads pausada no fim de semana; monitoramento de incidentes segue ativo.",
+      });
+      continue;
+    }
     try {
       const res = await runAgentTask({
         agentName: agent,

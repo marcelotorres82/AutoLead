@@ -322,6 +322,31 @@ export function computeNextRunIso(agentName: AgentName, now = new Date()): strin
   const hour = DAILY_SCHEDULE_HOURS[agentName];
   const { dateStr } = getSaoPauloParts(now);
   const today = new Date(`${dateStr}T${String(hour).padStart(2, "0")}:00:00-03:00`);
-  if (today.getTime() > now.getTime()) return today.toISOString();
-  return new Date(today.getTime() + 86_400_000).toISOString();
+  let candidate =
+    today.getTime() > now.getTime()
+      ? today
+      : new Date(today.getTime() + 86_400_000);
+  // Agents paused on weekends report Monday as their next run.
+  for (let i = 0; i < 3 && isPausedForWeekend(agentName, candidate); i += 1) {
+    candidate = new Date(candidate.getTime() + 86_400_000);
+  }
+  return candidate.toISOString();
+}
+
+/**
+ * Weekend policy: lead research pauses on Saturday and Sunday (São Paulo time),
+ * while cyber-incident monitoring (SENTINEL), notifications and governance keep running.
+ * HUNTER pauses too: its PNCP query looks back 7 days, so Monday's run still
+ * catches anything published over the weekend.
+ */
+export const WEEKEND_PAUSED_AGENTS: readonly AgentName[] = [
+  "ARGUS",
+  "HUNTER",
+  "ORACLE",
+] as const;
+
+export function isPausedForWeekend(agentName: AgentName, now = new Date()): boolean {
+  return (
+    !getSaoPauloParts(now).isWeekday && WEEKEND_PAUSED_AGENTS.includes(agentName)
+  );
 }
