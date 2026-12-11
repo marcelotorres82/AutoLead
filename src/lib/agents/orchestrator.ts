@@ -28,6 +28,7 @@ import {
   buildHunterSearchQueries,
   buildSentinelSearchQueries,
   fetchPncpRfps,
+  fetchPncpSearchRfps,
   parseCyberIncidentFromSource,
   parseRfpFromSearchResult,
   type IntelligenceEventRecord,
@@ -143,7 +144,8 @@ export async function getGlobalUsageMetrics(): Promise<{
 
   const ctrl = atlasControl[0];
   return {
-    searchesToday: (taskToday[0]?.searches ?? 0) + (runsToday[0]?.searches ?? 0),
+    searchesToday:
+      (taskToday[0]?.searches ?? 0) + (runsToday[0]?.searches ?? 0),
     aiCallsToday: taskToday[0]?.aiCalls ?? 0,
     monthlyCostUsd: Number(
       ((taskMonth[0]?.cost ?? 0) + (runsMonth[0]?.cost ?? 0)).toFixed(4),
@@ -408,7 +410,10 @@ async function runOracleBackfill(): Promise<{
     .leftJoin(verticals, eq(companies.verticalId, verticals.id))
     .leftJoin(opportunityScores, eq(opportunityScores.companyId, companies.id))
     .where(
-      and(isNull(companies.deletedAt), isNull(opportunityScores.purchaseFitScore)),
+      and(
+        isNull(companies.deletedAt),
+        isNull(opportunityScores.purchaseFitScore),
+      ),
     )
     .limit(50);
 
@@ -553,7 +558,9 @@ async function runHephaestusReview(): Promise<{ createdItems: number }> {
     category: "reliability",
     severity: "medium",
     status: "OPEN",
-    sourceError: sanitizeErrorMessage(firstFailure.errorMessage ?? "Erro não especificado"),
+    sourceError: sanitizeErrorMessage(
+      firstFailure.errorMessage ?? "Erro não especificado",
+    ),
     notes:
       "Gerado automaticamente pelo ciclo isolado HEPHAESTUS a partir de logs sanitizados. Requer revisão e aprovação humana antes de qualquer PR.",
   });
@@ -653,7 +660,9 @@ export async function runAgentTask(input: {
     )
     .limit(1);
   if (activeLock) {
-    throw new Error(`Agente ${input.agentName} já possui execução em andamento.`);
+    throw new Error(
+      `Agente ${input.agentName} já possui execução em andamento.`,
+    );
   }
 
   // Check global quotas (skipped in dry-run)
@@ -744,30 +753,69 @@ export async function runAgentTask(input: {
       output = { parsed: parsed.length, sourceErrors, ...saved };
     } else if (input.agentName === "HUNTER") {
       // PNCP is independent of the public web index; a successful empty query is not an outage.
+      // The full-text search finds open security notices; the listing is a wider sample.
       const query = buildHunterSearchQueries()[0];
       searchCount = 4;
-      const [pncpResult, webResult] = await Promise.allSettled([
+      const [searchResult, pncpResult, webResult] = await Promise.allSettled([
+        fetchPncpSearchRfps({ now }),
         fetchPncpRfps({ daysBack: 7, maxPages: 3, now }),
         new MultiSearchProvider().search(query, 12),
       ]);
-      const pncp = pncpResult.status === "fulfilled"
-        ? pncpResult.value
-        : { events: [], errors: [sanitizeErrorMessage(pncpResult.reason)], successfulPages: 0 };
-      const parsed: IntelligenceEventRecord[] = [...pncp.events];
-      const webErrors = webResult.status === "rejected" ? [sanitizeErrorMessage(webResult.reason)] : [];
+      const pncpSearch =
+        searchResult.status === "fulfilled"
+          ? searchResult.value
+          : {
+              events: [],
+              errors: [sanitizeErrorMessage(searchResult.reason)],
+              successfulQueries: 0,
+            };
+      const pncp =
+        pncpResult.status === "fulfilled"
+          ? pncpResult.value
+          : {
+              events: [],
+              errors: [sanitizeErrorMessage(pncpResult.reason)],
+              successfulPages: 0,
+            };
+      const byKey = new Map<string, IntelligenceEventRecord>();
+      for (const event of [...pncpSearch.events, ...pncp.events]) {
+        if (!byKey.has(event.dedupeKey)) byKey.set(event.dedupeKey, event);
+      }
+      const webErrors =
+        webResult.status === "rejected"
+          ? [sanitizeErrorMessage(webResult.reason)]
+          : [];
       if (webResult.status === "fulfilled") {
         for (const result of webResult.value) {
           const event = parseRfpFromSearchResult(result, now);
-          if (event) parsed.push(event);
+          if (event && !byKey.has(event.dedupeKey))
+            byKey.set(event.dedupeKey, event);
         }
       }
-      if (pncp.successfulPages === 0 && webResult.status === "rejected") {
-        throw new Error("HUNTER: " + [...pncp.errors, ...webErrors].join(" | "));
+      const parsed = [...byKey.values()];
+      if (
+        pncpSearch.successfulQueries === 0 &&
+        pncp.successfulPages === 0 &&
+        webResult.status === "rejected"
+      ) {
+        throw new Error(
+          "HUNTER: " +
+            [...pncpSearch.errors, ...pncp.errors, ...webErrors].join(" | "),
+        );
       }
       const saved = await upsertIntelligenceEvents(parsed);
       resultCount = saved.inserted + saved.updated;
-      output = { pncpCount: pncp.events.length, pncpPages: pncp.successfulPages,
-        pncpErrors: pncp.errors, webErrors, totalParsed: parsed.length, ...saved };
+      output = {
+        pncpSearchCount: pncpSearch.events.length,
+        pncpSearchQueries: pncpSearch.successfulQueries,
+        pncpSearchErrors: pncpSearch.errors,
+        pncpCount: pncp.events.length,
+        pncpPages: pncp.successfulPages,
+        pncpErrors: pncp.errors,
+        webErrors,
+        totalParsed: parsed.length,
+        ...saved,
+      };
     } else if (input.agentName === "ORACLE") {
       const res = await runOracleBackfill();
       resultCount = res.evaluated;
@@ -782,7 +830,10 @@ export async function runAgentTask(input: {
       const res = await sendVerifiedDailyDigest();
       resultCount = res.sent;
       output = res;
-    } else if (input.agentName === "ATLAS" || input.agentName === "AEGIS_HERMES") {
+    } else if (
+      input.agentName === "ATLAS" ||
+      input.agentName === "AEGIS_HERMES"
+    ) {
       const usage = await getGlobalUsageMetrics();
       output = {
         checkedAt: now.toISOString(),
@@ -913,14 +964,22 @@ export async function runAgentTask(input: {
     });
 
     if (!dryRun) {
-      await notifyAgentFailure(input.agentName, def.displayName, sanitized, failedAt);
+      await notifyAgentFailure(
+        input.agentName,
+        def.displayName,
+        sanitized,
+        failedAt,
+      );
     }
 
     throw new Error(sanitized);
   }
 }
 
-export async function retryAgentTask(taskId: string, actorEmail?: string | null) {
+export async function retryAgentTask(
+  taskId: string,
+  actorEmail?: string | null,
+) {
   if (!isDatabaseConfigured()) {
     throw new Error("Banco de dados não configurado");
   }

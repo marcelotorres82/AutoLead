@@ -168,7 +168,11 @@ export function calculateSourceQuality(
   const ownDomain = normalizeDomain(companyDomain ?? "");
   if (ownDomain && (domain === ownDomain || domain.endsWith(`.${ownDomain}`)))
     return 100;
-  if (/\.gov\.br$|\.gov$|apps\.apple\.com$|play\.google\.com$/.test(domain))
+  if (
+    /\.(gov|jus|leg|mp|mil|def|edu)\.br$|\.gov$|apps\.apple\.com$|play\.google\.com$/.test(
+      domain,
+    )
+  )
     return 95;
   if (
     /reuters\.com$|bloomberg\.com$|valor\.globo\.com$|exame\.com$/.test(domain)
@@ -207,13 +211,13 @@ export function relevantSolutionsFor(text: string): Solution[] {
   )
     solutions.push("API Security");
   if (
-    /e-?commerce|marketplace|login|portal|pagamento|aplica[cç][aã]o web|waf/i.test(
+    /e-?commerce|marketplace|login|portal|pagamento|aplica[cç][aã]o web|waf|web application firewall|firewall de aplica[cç][aã]o|ddos/i.test(
       text,
     )
   )
     solutions.push("WAAP");
   if (
-    /datacenter|data center|vmware|h[ií]brid|servidor|\bot\b|zero trust|segmenta[cç][aã]o/i.test(
+    /datacenter|data center|vmware|h[ií]brid|servidor|\bot\b|zero trust|segmenta[cç][aã]o|ransomware/i.test(
       text,
     )
   )
@@ -334,7 +338,7 @@ export function calculateEvidenceFirstScores(
   );
   const waap = weightedMatches(
     evidence,
-    /e-?commerce|marketplace|login|portal|pagamento|aplica[cç][aã]o web|promo[cç][aã]o|waf/i,
+    /e-?commerce|marketplace|login|portal|pagamento|aplica[cç][aã]o web|promo[cç][aã]o|waf|web application firewall|firewall de aplica[cç][aã]o|ddos/i,
   );
   const guardicore = weightedMatches(
     evidence,

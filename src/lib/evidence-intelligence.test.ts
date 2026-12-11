@@ -46,6 +46,29 @@ describe("evidence intelligence", () => {
         "empresa.com.br",
       ),
     ).toBe(55);
+    expect(
+      calculateSourceQuality(
+        "https://www.tjmg.jus.br/noticias",
+        "empresa.com.br",
+      ),
+    ).toBe(95);
+    expect(
+      calculateSourceQuality(
+        "https://www.ufrgs.edu.br/noticias",
+        "empresa.com.br",
+      ),
+    ).toBe(95);
+  });
+
+  it("liga WAF e ransomware às soluções certas", () => {
+    expect(
+      relevantSolutionsFor(
+        "Aquisição da solução de segurança Web Application Firewall",
+      ),
+    ).toContain("WAAP");
+    expect(relevantSolutionsFor("ataque do tipo ransomware")).toContain(
+      "Guardicore",
+    );
   });
 
   it("detecta tecnologia apenas quando há sinal positivo", () => {
