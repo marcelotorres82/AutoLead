@@ -52,7 +52,9 @@ export const env = envSchema.parse({
     process.env.DATABASE_URL,
   ),
   EXA_API_KEY: undefined, // Free-only: never enable metered providers
-  GEMINI_API_KEY: undefined, // Free-only: never enable metered providers
+  // Free-only: a chave do Gemini deve vir de um projeto do Google sem
+  // faturamento ativo; no plano gratuito o limite responde 429 e não cobra.
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY?.trim() || undefined,
   GEMINI_MODEL: process.env.GEMINI_MODEL?.trim() || undefined,
   // Groq entra só com chave de conta sem cartão: o plano gratuito para em 429
   // ao atingir o limite e nunca gera cobrança.
