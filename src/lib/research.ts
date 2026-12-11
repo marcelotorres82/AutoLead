@@ -33,7 +33,7 @@ import {
 } from "@/lib/discovery-source-filter";
 import { env } from "@/lib/env";
 import { sanitizeSearchResult } from "@/lib/external-content";
-import { GeminiAiProvider } from "@/lib/providers/gemini";
+import { configuredAiProviders } from "@/lib/providers/ai-chain";
 import { MultiSearchProvider } from "@/lib/providers/multi-search";
 import type {
   CompanyInventoryItem,
@@ -156,24 +156,6 @@ export function mergeSearchResults(
     }
   }
   return merged;
-}
-
-function configuredAiProviders() {
-  const providers: Array<{
-    key: "gemini";
-    provider: GeminiAiProvider;
-    model: string;
-  }> = [];
-  if (env.GEMINI_API_KEY)
-    providers.push({
-      key: "gemini",
-      provider: new GeminiAiProvider(),
-      model:
-        env.LLM_PROVIDER === "gemini" && env.LLM_MODEL
-          ? env.LLM_MODEL
-          : env.GEMINI_MODEL,
-    });
-  return providers;
 }
 
 function researchLog(

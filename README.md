@@ -47,6 +47,8 @@ Abra `http://localhost:3000`. Em desenvolvimento sem autenticação configurada,
 | `EXA_API_KEY`             | Busca pública                                                 |
 | `GEMINI_API_KEY`          | Análise estruturada principal                                 |
 | `GEMINI_MODEL`            | Modelo, padrão `gemini-3.1-flash-lite`                        |
+| `GROQ_API_KEY`            | Reserva gratuita quando o Gemini falha (conta sem cartão)     |
+| `GROQ_MODEL`              | Modelo do Groq, padrão `openai/gpt-oss-120b`                  |
 | `OPENAI_API_KEY`          | Fallback opcional para análise                                |
 | `OPENAI_MODEL`            | Modelo OpenAI, padrão `gpt-5-mini`                            |
 | `LLM_PROVIDER`            | Provider preferido: `auto`, `gemini`, `anthropic` ou `openai` |

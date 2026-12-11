@@ -10,30 +10,17 @@ import {
   listExistingLeadIdentities,
   persistResearchedLeads,
 } from "@/lib/lead-repository";
-import { GeminiAiProvider } from "@/lib/providers/gemini";
+import { configuredAiProviders, hasAiProvider } from "@/lib/providers/ai-chain";
 import { MultiSearchProvider } from "@/lib/providers/multi-search";
-import type { AiProvider, SearchResult } from "@/lib/providers/types";
+import type { SearchResult } from "@/lib/providers/types";
 import { mergeSearchResults } from "@/lib/research";
 import { updateResearchRunMetadata } from "@/lib/research-run-repository";
-
-function configuredAiProviders(): Array<{
-  provider: AiProvider;
-  model: string;
-}> {
-  const providers: Array<{ provider: AiProvider; model: string }> = [];
-  if (env.GEMINI_API_KEY)
-    providers.push({
-      provider: new GeminiAiProvider(),
-      model: env.GEMINI_MODEL,
-    });
-  return providers;
-}
 
 export async function runLeadResearch(runId: string, companyId: string) {
   const started = Date.now();
   const db = getDb();
   try {
-    if (!env.DATABASE_URL || !env.EXA_API_KEY || !env.GEMINI_API_KEY)
+    if (!env.DATABASE_URL || !env.EXA_API_KEY || !hasAiProvider())
       throw new Error("Pesquisa automatizada de contatos indisponível no modo Free-Only; use fontes públicas e cadastro manual.");
     const [context] = await getLeadResearchContexts([companyId]);
     if (!context) throw new Error("Empresa não encontrada");
@@ -104,6 +91,8 @@ export async function runLeadResearch(runId: string, companyId: string) {
         );
         if (aiLeads && aiLeads.length > 0) {
           candidates = [...candidates, ...aiLeads];
+          // Um provedor que respondeu basta; o próximo fica de reserva.
+          break;
         }
       } catch (error) {
         providerErrors.push(

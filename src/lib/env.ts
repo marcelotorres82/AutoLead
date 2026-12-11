@@ -4,6 +4,8 @@ const envSchema = z.object({
   EXA_API_KEY: z.string().min(1).optional(),
   GEMINI_API_KEY: z.string().min(1).optional(),
   GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
+  GROQ_API_KEY: z.string().min(1).optional(),
+  GROQ_MODEL: z.string().default("openai/gpt-oss-120b"),
   ANTHROPIC_API_KEY: z.string().min(1).optional(),
   ANTHROPIC_MODEL: z.string().default("claude-3-5-sonnet-20241022"),
   PERPLEXITY_API_KEY: z.string().min(1).optional(),
@@ -50,8 +52,14 @@ export const env = envSchema.parse({
     process.env.DATABASE_URL,
   ),
   EXA_API_KEY: undefined, // Free-only: never enable metered providers
-  GEMINI_API_KEY: undefined, // Free-only: never enable metered providers
+  // Free-only: a chave do Gemini deve vir de um projeto do Google sem
+  // faturamento ativo; no plano gratuito o limite responde 429 e não cobra.
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY?.trim() || undefined,
   GEMINI_MODEL: process.env.GEMINI_MODEL?.trim() || undefined,
+  // Groq entra só com chave de conta sem cartão: o plano gratuito para em 429
+  // ao atingir o limite e nunca gera cobrança.
+  GROQ_API_KEY: process.env.GROQ_API_KEY?.trim() || undefined,
+  GROQ_MODEL: process.env.GROQ_MODEL?.trim() || undefined,
   ANTHROPIC_API_KEY: undefined, // Free-only: never enable metered providers
   ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL?.trim() || undefined,
   PERPLEXITY_API_KEY: undefined, // Free-only: never enable metered providers
@@ -97,6 +105,8 @@ export function integrationStatus() {
     database: Boolean(env.DATABASE_URL),
     exa: Boolean(env.EXA_API_KEY),
     gemini: Boolean(env.GEMINI_API_KEY),
+    groq: Boolean(env.GROQ_API_KEY),
+    ai: Boolean(env.GEMINI_API_KEY || env.GROQ_API_KEY),
     blob: Boolean(env.BLOB_READ_WRITE_TOKEN),
     googleOAuth,
     authentication: Boolean(env.AUTH_SECRET && (googleOAuth || passwordAuth)),
