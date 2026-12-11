@@ -79,6 +79,13 @@ describe("ATLAS multi-agent registry, quotas, schedules e denominadores", () => 
     ).toBe(true);
     expect(hasRequiredAgentIntegrations("ARGUS", { ...allConfigured, database: false })).toBe(false);
     expect(
+      hasRequiredAgentIntegrations("ARGUS", {
+        ...allConfigured,
+        gemini: false,
+        ai: true,
+      }),
+    ).toBe(true);
+    expect(
       hasRequiredAgentIntegrations("IRIS", {
         ...allConfigured,
         telegram: false,

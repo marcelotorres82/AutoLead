@@ -187,6 +187,8 @@ export function hasRequiredAgentIntegrations(
     database: boolean;
     exa: boolean;
     gemini: boolean;
+    /** Qualquer provedor de IA (Gemini ou Groq). Sem o campo, vale o Gemini. */
+    ai?: boolean;
     telegram: boolean;
   },
 ) {
@@ -194,7 +196,7 @@ export function hasRequiredAgentIntegrations(
   return (
     integrations.database &&
     (!definition.requiresExa || integrations.exa) &&
-    (!definition.requiresAi || integrations.gemini) &&
+    (!definition.requiresAi || (integrations.ai ?? integrations.gemini)) &&
     (!definition.requiresTelegram || integrations.telegram)
   );
 }

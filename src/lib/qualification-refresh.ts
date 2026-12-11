@@ -17,14 +17,16 @@ import {
 import { calculatePurchaseFitScore } from "@/lib/purchase-fit";
 import { ExaSearchProvider } from "@/lib/providers/exa";
 import { MultiSearchProvider } from "@/lib/providers/multi-search";
-import { GeminiAiProvider } from "@/lib/providers/gemini";
+import { fallbackAiProvider, hasAiProvider } from "@/lib/providers/ai-chain";
 import { sanitizeSearchResult } from "@/lib/external-content";
 import { normalizeDomain } from "@/lib/domain";
 /** Refresh all business evidence, not just the public site's framework fingerprints. */
 export async function refreshCompanyQualification(companyId: string) {
   // Exa é opcional: sem chave, usa a busca pública gratuita.
-  if (!env.GEMINI_API_KEY)
-    throw new Error("Integrações de pesquisa incompletas: GEMINI_API_KEY ausente");
+  if (!hasAiProvider())
+    throw new Error(
+      "Integrações de pesquisa incompletas: configure GEMINI_API_KEY ou GROQ_API_KEY",
+    );
   const db = getDb();
   const [company] = await db
     .select()
@@ -62,7 +64,7 @@ export async function refreshCompanyQualification(companyId: string) {
     throw new Error(
       "Nenhuma fonte retornada; qualificação anterior preservada",
     );
-  const candidates = await new GeminiAiProvider().analyzeBatch(
+  const candidates = await fallbackAiProvider().analyzeBatch(
     sources,
     `${company.name}; porte acima de ${policy.minEmployeesExclusive} integrantes; projetos ${policy.targetYear}`,
   );
