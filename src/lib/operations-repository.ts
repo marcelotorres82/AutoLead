@@ -2,7 +2,7 @@ import "server-only";
 
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { lushaUsage, personas, verticals } from "@/db/schema";
+import { personas, verticals } from "@/db/schema";
 import type { Persona, VerticalView } from "@/lib/operations-types";
 import { verticalTaxonomy } from "@/lib/domain";
 import { leadReviewStatuses, type LeadReviewStatus } from "@/lib/lead-domain";
@@ -85,34 +85,6 @@ export async function updatePersonaReviewStatus(
     .where(eq(personas.id, id))
     .returning({ id: personas.id });
   return Boolean(row);
-}
-
-function currentMonth() {
-  const now = new Date();
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
-}
-
-export async function getLushaUsage() {
-  const month = currentMonth();
-  const [row] = await getDb()
-    .select()
-    .from(lushaUsage)
-    .where(eq(lushaUsage.month, month))
-    .limit(1);
-  return { used: row?.used ?? 0, limit: row?.limit ?? 300 };
-}
-
-export async function setLushaUsage(used: number) {
-  const month = currentMonth();
-  const [row] = await getDb()
-    .insert(lushaUsage)
-    .values({ month, used, limit: 300 })
-    .onConflictDoUpdate({
-      target: lushaUsage.month,
-      set: { used, updatedAt: new Date() },
-    })
-    .returning();
-  return { used: row.used, limit: row.limit };
 }
 
 export async function listVerticals(): Promise<VerticalView[]> {

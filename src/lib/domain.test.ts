@@ -6,7 +6,6 @@ import {
   normalizeDomain,
   normalizeName,
   nameSimilarity,
-  lushaMetrics,
   countsTowardGoal,
   aiBatchResultSchema,
   aiBatchAnalysisSchema,
@@ -97,6 +96,30 @@ describe("atuação no Brasil", () => {
     ).toBe(true);
   });
 
+  it("não confunde palavras comuns com estados (para, massacre)", () => {
+    const candidate = {
+      operatesInBrazil: true,
+      country: "Brasil",
+      brazilOperationEvidence: "Evidência citada pelo extrator automático.",
+    };
+    expect(
+      hasBrazilOperationEvidence(candidate, {
+        content:
+          "Estoy intentando realizar una calculadora para que termine de funcionarme.",
+      }),
+    ).toBe(false);
+    expect(
+      hasBrazilOperationEvidence(candidate, {
+        content: "O documentário sobre o massacre foi exibido ontem.",
+      }),
+    ).toBe(false);
+    expect(
+      hasBrazilOperationEvidence(candidate, {
+        content: "Centro de distribuição em Belém, no Pará.",
+      }),
+    ).toBe(true);
+  });
+
   it("rejeita empresa sem confirmação brasileira", () => {
     expect(
       hasBrazilOperationEvidence(
@@ -140,12 +163,6 @@ describe("metas", () =>
     expect(countsTowardGoal("Nova")).toBe(false);
     expect(countsTowardGoal("Pausada")).toBe(true);
   }));
-describe("Lusha", () =>
-  it("calcula alerta", () =>
-    expect(lushaMetrics(260, 300)).toMatchObject({
-      remaining: 40,
-      alert: 85,
-    })));
 
 describe("Validação de Core Business e Exclusão de Setores", () => {
   it("rejeita explicitamente empresas do setor financeiro, adquirentes e bancos", () => {

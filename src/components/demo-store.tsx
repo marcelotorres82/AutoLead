@@ -13,7 +13,6 @@ export type { Persona } from "@/lib/operations-types";
 type Store = {
   companies: Company[];
   personas: Persona[];
-  lushaUsed: number;
   demoMode: boolean;
   researchRuns: ResearchRunView[];
   updateStatus(id: string, status: CompanyStatus): Promise<void>;
@@ -24,7 +23,6 @@ type Store = {
     id: string,
     reviewStatus: LeadReviewStatus,
   ): Promise<void>;
-  setLushaUsed(value: number): Promise<void>;
 };
 
 const Context = createContext<Store | null>(null);
@@ -51,21 +49,18 @@ export function DemoStoreProvider({
   initialCompanies = demoCompanies,
   initialResearchRuns = [],
   initialPersonas = demoPersonas,
-  initialLushaUsed = 84,
   demoMode = true,
 }: {
   children: React.ReactNode;
   initialCompanies?: Company[];
   initialResearchRuns?: ResearchRunView[];
   initialPersonas?: Persona[];
-  initialLushaUsed?: number;
   demoMode?: boolean;
 }) {
   const [companies, setCompanies] = useState<Company[]>(initialCompanies);
   const [researchRuns, setResearchRuns] =
     useState<ResearchRunView[]>(initialResearchRuns);
   const [personas, setPersonas] = useState<Persona[]>(initialPersonas);
-  const [lushaUsed, setLushaUsedState] = useState(initialLushaUsed);
   const [ready, setReady] = useState(() => !demoMode);
 
   useEffect(() => {
@@ -77,8 +72,6 @@ export function DemoStoreProvider({
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed.companies)) setCompanies(parsed.companies);
           if (Array.isArray(parsed.personas)) setPersonas(parsed.personas);
-          if (typeof parsed.lushaUsed === "number")
-            setLushaUsedState(parsed.lushaUsed);
         } catch {}
       }
       setReady(true);
@@ -90,9 +83,9 @@ export function DemoStoreProvider({
     if (ready && demoMode)
       localStorage.setItem(
         key,
-        JSON.stringify({ companies, personas, lushaUsed }),
+        JSON.stringify({ companies, personas }),
       );
-  }, [companies, personas, lushaUsed, ready, demoMode]);
+  }, [companies, personas, ready, demoMode]);
 
   useEffect(() => {
     if (demoMode) return;
@@ -169,7 +162,6 @@ export function DemoStoreProvider({
     () => ({
       companies,
       personas,
-      lushaUsed,
       demoMode,
       researchRuns,
       async updateStatus(id, status) {
@@ -400,22 +392,8 @@ export function DemoStoreProvider({
           throw new Error("Falha ao salvar revisão da persona");
         }
       },
-      async setLushaUsed(value) {
-        const previous = lushaUsed;
-        setLushaUsedState(value);
-        if (demoMode) return;
-        const response = await fetch("/api/lusha", {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ used: value }),
-        });
-        if (!response.ok) {
-          setLushaUsedState(previous);
-          throw new Error("Falha ao salvar consumo da Lusha");
-        }
-      },
     }),
-    [companies, personas, lushaUsed, demoMode, researchRuns],
+    [companies, personas, demoMode, researchRuns],
   );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;

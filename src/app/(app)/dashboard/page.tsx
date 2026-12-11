@@ -7,8 +7,6 @@ import {
   ArrowRight,
   Bot,
   CheckCircle2,
-  Coins,
-  DollarSign,
   FileSearch,
   Gauge,
   Play,
@@ -26,11 +24,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { OverviewMetricsPayload } from "@/lib/analytics-repository";
-import { countsTowardGoal, dateInSaoPaulo, lushaMetrics } from "@/lib/domain";
+import { countsTowardGoal, dateInSaoPaulo } from "@/lib/domain";
 import { scoreLabel } from "@/lib/evidence-intelligence";
 
 export default function Dashboard() {
-  const { companies, lushaUsed, generate, demoMode } = useDemoStore();
+  const { companies, generate, demoMode } = useDemoStore();
   const [isResearching, setIsResearching] = useState(false);
   const [periodDays, setPeriodDays] = useState<7 | 30 | 90>(30);
   const [overview, setOverview] = useState<OverviewMetricsPayload | null>(null);
@@ -124,7 +122,6 @@ export default function Dashboard() {
     (c) =>
       countsTowardGoal(c.status) && c.reviewedAt && c.reviewedAt >= weekStart,
   ).length;
-  const lusha = lushaMetrics(lushaUsed, 300);
 
   const queueByCompany = new Map(
     dailyQueue.map((item) => [item.companyId, item]),
@@ -239,16 +236,6 @@ export default function Dashboard() {
           ? "text-emerald-400 bg-emerald-500/15"
           : "text-amber-400 bg-amber-500/15",
     },
-    {
-      label: "Custo mensal estimado",
-      value: kpis ? `US$ ${kpis.monthlyCostUsd.toFixed(2)}` : "—",
-      sub: kpis
-        ? `Teto configurado: US$ ${kpis.monthlyBudgetUsd.toFixed(2)}`
-        : "…",
-      href: "/agents",
-      icon: DollarSign,
-      accent: "text-[#38bdf8] bg-[#38bdf8]/15",
-    },
   ];
 
   return (
@@ -357,7 +344,7 @@ export default function Dashboard() {
         </div>
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         {kpiCards.map(({ label, value, sub, href, icon: Icon, accent }) => (
           <Link key={label} href={href} className="group block">
             <Card className="h-full transition hover:border-[#38bdf8]/60">
@@ -387,7 +374,7 @@ export default function Dashboard() {
       </div>
 
       {ops ? (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Card>
             <CardContent className="pt-4 text-xs">
               <p className="text-slate-500 dark:text-slate-400">
@@ -434,21 +421,6 @@ export default function Dashboard() {
           <Card>
             <CardContent className="pt-4 text-xs">
               <p className="text-slate-500 dark:text-slate-400">
-                Custo por oportunidade
-              </p>
-              <p className="mt-1 text-lg font-bold">
-                {ops.costPerOpportunityUsd !== null
-                  ? `US$ ${ops.costPerOpportunityUsd.toFixed(2)}`
-                  : "N/D"}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Baseado no custo mensal / elegíveis
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4 text-xs">
-              <p className="text-slate-500 dark:text-slate-400">
                 Quotas diárias globais
               </p>
               <p className="mt-1 text-lg font-bold">
@@ -466,8 +438,8 @@ export default function Dashboard() {
 
       {overview ? <DashboardCharts data={overview} /> : null}
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-3">
-        <Card className="xl:col-span-2">
+      <div className="mt-5 grid gap-5">
+        <Card>
           <CardHeader>
             <CardTitle>Progresso de revisão</CardTitle>
           </CardHeader>
@@ -497,28 +469,6 @@ export default function Dashboard() {
                 empresas para concluir.
               </div>
             ) : null}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Coins className="size-5 text-[#38bdf8]" />
-              Créditos Lusha
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold">{lusha.remaining}</p>
-            <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
-              restantes de {lusha.limit}
-            </p>
-            <Progress
-              value={lusha.used}
-              max={lusha.limit}
-              color={lusha.alert ? "bg-amber-500" : "bg-[#38bdf8]"}
-            />
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              {lusha.percent}% consumidos neste mês
-            </p>
           </CardContent>
         </Card>
       </div>
