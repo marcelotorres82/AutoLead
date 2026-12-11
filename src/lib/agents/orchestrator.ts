@@ -1,6 +1,17 @@
 import "server-only";
 
-import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import { getDb, isDatabaseConfigured } from "@/db";
 import {
   agentControls,
@@ -15,6 +26,7 @@ import {
   verticals,
 } from "@/db/schema";
 import { recordAuditLog } from "@/lib/audit-log";
+import { buildDailyLeadQueue } from "@/lib/daily-queue";
 import { dateInSaoPaulo, type Solution } from "@/lib/domain";
 import { enqueueResearch } from "@/lib/enqueue-research";
 import { env, integrationStatus } from "@/lib/env";
@@ -143,7 +155,8 @@ export async function getGlobalUsageMetrics(): Promise<{
 
   const ctrl = atlasControl[0];
   return {
-    searchesToday: (taskToday[0]?.searches ?? 0) + (runsToday[0]?.searches ?? 0),
+    searchesToday:
+      (taskToday[0]?.searches ?? 0) + (runsToday[0]?.searches ?? 0),
     aiCallsToday: taskToday[0]?.aiCalls ?? 0,
     monthlyCostUsd: Number(
       ((taskMonth[0]?.cost ?? 0) + (runsMonth[0]?.cost ?? 0)).toFixed(4),
@@ -396,6 +409,7 @@ export async function updateGlobalQuotas(
 async function runOracleBackfill(): Promise<{
   evaluated: number;
   ready: number;
+  queued: number;
 }> {
   const db = getDb();
   const rows = await db
@@ -408,8 +422,17 @@ async function runOracleBackfill(): Promise<{
     .leftJoin(verticals, eq(companies.verticalId, verticals.id))
     .leftJoin(opportunityScores, eq(opportunityScores.companyId, companies.id))
     .where(
-      and(isNull(companies.deletedAt), isNull(opportunityScores.purchaseFitScore)),
+      and(
+        isNull(companies.deletedAt),
+        // New discoveries already get a score at insert time; ORACLE must also
+        // revisit NEEDS_RESEARCH companies, otherwise it never promotes anyone.
+        or(
+          isNull(opportunityScores.purchaseFitScore),
+          eq(companies.qualificationStatus, "NEEDS_RESEARCH"),
+        ),
+      ),
     )
+    .orderBy(asc(companies.updatedAt))
     .limit(50);
 
   let evaluated = 0;
@@ -517,7 +540,9 @@ async function runOracleBackfill(): Promise<{
       .where(eq(companies.id, row.company.id));
   }
 
-  return { evaluated, ready };
+  // Promotions made here must reach today's queue without waiting for the next ARGUS run.
+  const queued = ready > 0 ? await buildDailyLeadQueue() : 0;
+  return { evaluated, ready, queued };
 }
 
 async function runHephaestusReview(): Promise<{ createdItems: number }> {
@@ -553,12 +578,50 @@ async function runHephaestusReview(): Promise<{ createdItems: number }> {
     category: "reliability",
     severity: "medium",
     status: "OPEN",
-    sourceError: sanitizeErrorMessage(firstFailure.errorMessage ?? "Erro não especificado"),
+    sourceError: sanitizeErrorMessage(
+      firstFailure.errorMessage ?? "Erro não especificado",
+    ),
     notes:
       "Gerado automaticamente pelo ciclo isolado HEPHAESTUS a partir de logs sanitizados. Requer revisão e aprovação humana antes de qualquer PR.",
   });
   return { createdItems: 1 };
 }
+
+/** Persist why a scheduled run was refused before a task row existed. */
+async function recordAgentPreflightFailure(
+  agentName: AgentName,
+  reason: string,
+) {
+  if (!isDatabaseConfigured()) return;
+  const now = new Date();
+  const def = AGENT_DEFINITIONS[agentName];
+  const values = {
+    lastRunAt: now,
+    nextRunAt: new Date(computeNextRunIso(agentName, now)),
+    lastStatus: "failed",
+    lastError: sanitizeErrorMessage(reason),
+  };
+  try {
+    await getDb()
+      .insert(agentControls)
+      .values({ agentName, scheduleCron: def.scheduleCron, ...values })
+      .onConflictDoUpdate({
+        target: agentControls.agentName,
+        set: { ...values, updatedAt: now },
+      });
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        message: "agent_preflight_record_failed",
+        agentName,
+        error: sanitizeErrorMessage(error),
+      }),
+    );
+  }
+}
+
+export class AgentPreflightError extends Error {}
 
 export async function runAgentTask(input: {
   agentName: AgentName;
@@ -577,9 +640,9 @@ export async function runAgentTask(input: {
   const dryRun = Boolean(input.dryRun);
   const now = new Date();
   if (!dryRun && !isAgentConfigured(input.agentName)) {
-    throw new Error(
-      `Integrações obrigatórias para ${def.displayName} não configuradas.`,
-    );
+    const reason = `Integrações obrigatórias para ${def.displayName} não configuradas.`;
+    await recordAgentPreflightFailure(input.agentName, reason);
+    throw new AgentPreflightError(reason);
   }
 
   // Check pause state
@@ -589,7 +652,7 @@ export async function runAgentTask(input: {
     .where(eq(agentControls.agentName, input.agentName))
     .limit(1);
   if (ctrl?.paused) {
-    throw new Error(`Agente ${input.agentName} está pausado.`);
+    throw new AgentPreflightError(`Agente ${input.agentName} está pausado.`);
   }
 
   // Reclaim expired leases before checking lock
@@ -621,7 +684,9 @@ export async function runAgentTask(input: {
     )
     .limit(1);
   if (activeLock) {
-    throw new Error(`Agente ${input.agentName} já possui execução em andamento.`);
+    throw new AgentPreflightError(
+      `Agente ${input.agentName} já possui execução em andamento.`,
+    );
   }
 
   // Check global quotas (skipped in dry-run)
@@ -636,7 +701,9 @@ export async function runAgentTask(input: {
       limits: usage.limits,
     });
     if (!quota.allowed) {
-      throw new Error(quota.reason ?? "Quota operacional atingida.");
+      const reason = quota.reason ?? "Quota operacional atingida.";
+      await recordAgentPreflightFailure(input.agentName, reason);
+      throw new AgentPreflightError(reason);
     }
   }
 
@@ -718,11 +785,19 @@ export async function runAgentTask(input: {
         fetchPncpRfps({ daysBack: 7, maxPages: 3, now }),
         new MultiSearchProvider().search(query, 12),
       ]);
-      const pncp = pncpResult.status === "fulfilled"
-        ? pncpResult.value
-        : { events: [], errors: [sanitizeErrorMessage(pncpResult.reason)], successfulPages: 0 };
+      const pncp =
+        pncpResult.status === "fulfilled"
+          ? pncpResult.value
+          : {
+              events: [],
+              errors: [sanitizeErrorMessage(pncpResult.reason)],
+              successfulPages: 0,
+            };
       const parsed: IntelligenceEventRecord[] = [...pncp.events];
-      const webErrors = webResult.status === "rejected" ? [sanitizeErrorMessage(webResult.reason)] : [];
+      const webErrors =
+        webResult.status === "rejected"
+          ? [sanitizeErrorMessage(webResult.reason)]
+          : [];
       if (webResult.status === "fulfilled") {
         for (const result of webResult.value) {
           const event = parseRfpFromSearchResult(result, now);
@@ -730,12 +805,20 @@ export async function runAgentTask(input: {
         }
       }
       if (pncp.successfulPages === 0 && webResult.status === "rejected") {
-        throw new Error("HUNTER: " + [...pncp.errors, ...webErrors].join(" | "));
+        throw new Error(
+          "HUNTER: " + [...pncp.errors, ...webErrors].join(" | "),
+        );
       }
       const saved = await upsertIntelligenceEvents(parsed);
       resultCount = saved.inserted + saved.updated;
-      output = { pncpCount: pncp.events.length, pncpPages: pncp.successfulPages,
-        pncpErrors: pncp.errors, webErrors, totalParsed: parsed.length, ...saved };
+      output = {
+        pncpCount: pncp.events.length,
+        pncpPages: pncp.successfulPages,
+        pncpErrors: pncp.errors,
+        webErrors,
+        totalParsed: parsed.length,
+        ...saved,
+      };
     } else if (input.agentName === "ORACLE") {
       const res = await runOracleBackfill();
       resultCount = res.evaluated;
@@ -750,7 +833,10 @@ export async function runAgentTask(input: {
       const res = await sendVerifiedDailyDigest();
       resultCount = res.sent;
       output = res;
-    } else if (input.agentName === "ATLAS" || input.agentName === "AEGIS_HERMES") {
+    } else if (
+      input.agentName === "ATLAS" ||
+      input.agentName === "AEGIS_HERMES"
+    ) {
       const usage = await getGlobalUsageMetrics();
       output = {
         checkedAt: now.toISOString(),
@@ -884,7 +970,10 @@ export async function runAgentTask(input: {
   }
 }
 
-export async function retryAgentTask(taskId: string, actorEmail?: string | null) {
+export async function retryAgentTask(
+  taskId: string,
+  actorEmail?: string | null,
+) {
   if (!isDatabaseConfigured()) {
     throw new Error("Banco de dados não configurado");
   }
