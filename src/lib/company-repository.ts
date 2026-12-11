@@ -527,7 +527,8 @@ export async function persistAnalyzedCompanies(
     });
     const employeeUpperBound = extractEmployeeUpperBound(candidate.employees);
     if (
-      (criteria && candidate.criteriaMatch === "incompatible") ||
+      // Autonomous runs have no free-text criteria, but an explicit ICP mismatch must still be dropped.
+      candidate.criteriaMatch === "incompatible" ||
       (employeeLimit &&
         employeeUpperBound &&
         employeeUpperBound > employeeLimit)
