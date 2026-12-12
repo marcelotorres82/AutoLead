@@ -39,8 +39,8 @@ export type MetricObservation = {
   metric: MetricKind;
   /** Menor valor possível comprovado pelo texto. */
   min: number;
-  /** Maior valor possível comprovado pelo texto (Infinity quando aberto). */
-  max: number;
+  /** Maior valor possível comprovado pelo texto (null quando aberto). */
+  max: number | null;
   approximate: boolean;
   matchedText: string;
   claim: string;
@@ -72,16 +72,23 @@ export type ProductFitReport = {
 
 const NUM = String.raw`(\d{1,3}(?:[.,]\d{3})+|\d{1,3}(?:[  ]\d{3})+(?!\d)|\d+(?:[.,]\d+)?)(?:\s*(mil|k|thousand|milh[õo]es|million))?`;
 const NUMBER = String.raw`${NUM}\s*(\+)?`;
-const QUALIFIER = String.raw`(mais\s+de|acima\s+de|\+\s*de|\+|over|more\s+than|pelo\s+menos|ao\s+menos|no\s+m[íi]nimo|at\s+least|cerca\s+de|em\s+torno\s+de|por\s+volta\s+de|aproximadamente|aprox\.?|approx\.?|approximately|estimad[oa]s?\s+(?:em\s+)?|estimated|roughly|about|around|quase|nearly|almost|~|at[ée]|up\s+to|menos\s+de|abaixo\s+de|less\s+than|fewer\s+than|under)?\s*`;
+const QUALIFIER = String.raw`(mais\s+de|acima\s+de|\+\s*de|\+|over|more\s+than|pelo\s+menos|ao\s+menos|no\s+m[íi]nimo|at\s+least|cerca\s+de|em\s+torno\s+de|por\s+volta\s+de|aproximadamente|aprox\.?|approx\.?|approximately|estimad[oa]s?\s+(?:em\s+)?|estimated|roughly|about|around|quase|nearly|almost|~|at[ée]|up\s+to|no\s+m[áa]ximo|at\s+most|no\s+more\s+than|n[ãa]o\s+mais\s+(?:do\s+)?que|menos\s+de|abaixo\s+de|less\s+than|fewer\s+than|under)?\s*`;
 const RANGE = String.raw`(?:entre\s+|between\s+|de\s+)?${NUM}\s*(?:-|–|—|a|e|to|and|até)\s*${NUM}\s*\+?`;
 /** Hedges escritos depois do número ("80 servidores (estimativa)"). */
 const TRAILING_HEDGE =
   /^[^.;\n]{0,40}?\b(?:estimativa|estimad[oa]s?|estimated|aproximadamente|aprox\.?|approx\.?|projetad[oa]s?|previst[oa]s?)\b/i;
 
+/** Hedge imediatamente antes de uma faixa ("cerca de 10-60 servers"). */
+const LEADING_HEDGE =
+  /(?:cerca\s+de|em\s+torno\s+de|por\s+volta\s+de|aproximadamente|aprox\.?|approx\.?|approximately|estimad[oa]s?(?:\s+em)?|estimated|roughly|about|around|quase|nearly|almost|~)\s*$/i;
+/** Negação logo antes da métrica ("não tem 2.000 funcionários"). */
+const LEADING_NEGATION =
+  /\b(?:n[ãa]o|nunca|jamais|not|never|no\s+longer|deixou\s+de)\b[^.;\n]{0,25}$/i;
+
 const METRIC_NOUNS: Record<MetricKind, string> = {
   servers: String.raw`(?:servidores\s+\(?(?:f[íi]sicos|virtuais|de\s+aplica[çc][ãa]o|linux|windows|em\s+(?:data\s*center|nuvem))|servers\b|vms\b|m[áa]quinas\s+virtuais|virtual\s+machines|hosts\s+f[íi]sicos)`,
   employees: String.raw`(?:funcion[áa]rios|colaboradores|empregados|employees|trabalhadores|servidores\s+(?:p[úu]blicos|efetivos|ativos\s+no\s+quadro))`,
-  workforceUsers: String.raw`(?:usu[áa]rios\s+(?:internos|corporativos|de\s+rede|de\s+ti|ativos\s+(?:no|em)\s+(?:ad|active\s+directory|microsoft\s+365|office\s+365|google\s+workspace))|contas\s+(?:de\s+usu[áa]rios?|corporativas)|licen[çc]as\s+(?:de\s+usu[áa]rio|microsoft\s+365|office\s+365|google\s+workspace)|(?:workforce|internal|corporate)\s+users|seats\b)`,
+  workforceUsers: String.raw`(?:usu[áa]rios\s+(?:internos|corporativos|de\s+rede|de\s+ti|ativos\s+(?:no|em)\s+(?:ad|active\s+directory|microsoft\s+365|office\s+365|google\s+workspace))|contas\s+corporativas|licen[çc]as\s+(?:de\s+usu[áa]rio|microsoft\s+365|office\s+365|google\s+workspace)|(?:workforce|internal|corporate)\s+users)`,
 };
 
 /** Trechos que falam de terceiros (CVE, incidentes globais), não da empresa. */
@@ -111,7 +118,11 @@ function boundsFor(
     return { min: value + 1, max: Infinity, approximate: false };
   if (/^(\+|pelo menos|ao menos|no m[íi]nimo|at least)$/.test(q))
     return { min: value, max: Infinity, approximate: false };
-  if (/^(at[ée]|up to)$/.test(q))
+  if (
+    /^(at[ée]|up to|no m[áa]ximo|at most|no more than|n[ãa]o mais (?:do )?que)$/.test(
+      q,
+    )
+  )
     return { min: 0, max: value, approximate: false };
   if (/^(menos de|abaixo de|less than|fewer than|under)$/.test(q))
     return { min: 0, max: Math.max(0, value - 1), approximate: false };
@@ -129,6 +140,7 @@ function isDecisiveEvidence(item: EvidenceRecord): string | null {
 
 type RawObservation = {
   metric: MetricKind;
+  negated: boolean;
   min: number;
   max: number;
   approximate: boolean;
@@ -157,11 +169,14 @@ function findRawObservations(text: string): RawObservation[] {
         const start = match.index ?? 0;
         const end = start + match[0].length;
         spans.push([start, end]);
+        const before = text.slice(Math.max(0, start - 40), start);
         found.push({
           metric,
+          negated: LEADING_NEGATION.test(before),
           min: Math.min(lo, hi),
           max: Math.max(lo, hi),
-          approximate: false,
+          approximate:
+            LEADING_HEDGE.test(before) || TRAILING_HEDGE.test(text.slice(end)),
           matchedText: match[0].trim(),
           start,
           end,
@@ -189,6 +204,9 @@ function findRawObservations(text: string): RawObservation[] {
         spans.push([start, end]);
         found.push({
           metric,
+          negated: LEADING_NEGATION.test(
+            text.slice(Math.max(0, start - 40), start),
+          ),
           ...bounds,
           matchedText: match[0].trim(),
           start,
@@ -204,12 +222,14 @@ export function extractMetricObservations(
   evidence: EvidenceRecord[],
 ): MetricObservation[] {
   const observations: MetricObservation[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   for (const item of evidence) {
-    const text = `${item.claim} ${item.excerpt ?? ""}`;
+    // Métricas vêm só da alegação verificada; o restante do excerpt pode
+    // falar de outra coisa. O contexto completo serve apenas para rejeitar.
+    const context = `${item.claim} ${item.excerpt ?? ""}`;
     const notDecisive = isDecisiveEvidence(item);
-    const wrongEntity = WRONG_ENTITY_CONTEXT.test(text);
-    const raw = findRawObservations(text);
+    const wrongEntity = WRONG_ENTITY_CONTEXT.test(context);
+    const raw = findRawObservations(item.claim);
     for (const obs of raw) {
       // Várias contagens da mesma métrica na mesma fonte podem ser parciais
       // ("49 físicos e 30 virtuais"): nenhuma delas reprova sozinha.
@@ -225,25 +245,35 @@ export function extractMetricObservations(
         approximate: obs.approximate,
       };
       const key = `${item.sourceUrl}|${obs.metric}|${bounds.min}|${bounds.max}|${bounds.approximate}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
       let ignoredReason: string | undefined;
       if (notDecisive) ignoredReason = notDecisive;
+      else if (obs.negated)
+        ignoredReason = "Métrica aparece negada no trecho; não é prova.";
       else if (wrongEntity)
         ignoredReason =
           "Trecho cita CVE, contexto global, clientes ou grupo controlador; métrica pode não ser da empresa.";
       else if (bounds.approximate)
         ignoredReason = "Valor aproximado ou estimado não comprova o limite.";
-      observations.push({
+      const observation: MetricObservation = {
         metric: obs.metric,
-        ...bounds,
+        min: bounds.min,
+        max: Number.isFinite(bounds.max) ? bounds.max : null,
+        approximate: bounds.approximate,
         matchedText: obs.matchedText,
         claim: item.claim.slice(0, 260),
         sourceUrl: item.sourceUrl,
         date: item.publishedAt ?? item.collectedAt,
         decisive: !ignoredReason,
         ignoredReason,
-      });
+      };
+      const previous = seen.get(key);
+      if (previous === undefined) {
+        seen.set(key, observations.length);
+        observations.push(observation);
+      } else if (observation.decisive && !observations[previous]?.decisive) {
+        // Um fato verificado substitui a duplicata fraca vista antes.
+        observations[previous] = observation;
+      }
     }
   }
   return observations;
@@ -262,7 +292,11 @@ function evaluateThreshold(
   if (!decisive.length)
     return { verdict: all.length ? "UNKNOWN" : "MISSING", used: all };
   const verdicts = decisive.map((o) =>
-    o.min >= minimum ? "PASS" : o.max < minimum ? "FAIL" : "UNKNOWN",
+    o.min >= minimum
+      ? "PASS"
+      : o.max !== null && o.max < minimum
+        ? "FAIL"
+        : "UNKNOWN",
   );
   const pass = verdicts.includes("PASS");
   const fail = verdicts.includes("FAIL");
@@ -317,22 +351,29 @@ function evaluateSurfaceProduct(
     product === "WAAP"
       ? new Set(["application", "ecommerce"])
       : new Set(["api", "integration"]);
+  const context = (item: EvidenceRecord) =>
+    `${item.claim} ${item.excerpt ?? ""}`;
+  // Negações verificadas sobre esta superfície contam como evidência contrária.
+  const negatives = evidence.filter(
+    (item) =>
+      !isDecisiveEvidence(item) &&
+      SURFACE_NEGATION.test(item.claim) &&
+      textRegex.test(item.claim),
+  );
   const related = evidence.filter((item) => {
-    const text = `${item.claim} ${item.excerpt ?? ""}`;
+    const text = context(item);
     if (WRONG_ENTITY_CONTEXT.test(text)) return false;
     if (SURFACE_NEGATION.test(text) || MEDIA_MENTION.test(text)) return false;
     return (
       item.relevantSolutions.includes(product) ||
       types.has(item.type) ||
-      textRegex.test(text)
+      textRegex.test(item.claim)
     );
   });
   // Tags amplas (relevantSolutions/type) só indicam potencial: confirmar
-  // exige menção explícita de aplicação web / API no próprio trecho.
+  // exige menção explícita de aplicação web / API na alegação verificada.
   const decisive = related.filter(
-    (item) =>
-      !isDecisiveEvidence(item) &&
-      textRegex.test(`${item.claim} ${item.excerpt ?? ""}`),
+    (item) => !isDecisiveEvidence(item) && textRegex.test(item.claim),
   );
   const label =
     product === "WAAP" ? "aplicações web relevantes" : "APIs relevantes";
@@ -342,6 +383,16 @@ function evaluateSurfaceProduct(
       sourceUrl: item.sourceUrl,
       date: item.publishedAt ?? item.collectedAt,
     }));
+  if (decisive.length && negatives.length) {
+    return {
+      status: "PENDING_QUALIFICATION",
+      reasons: [
+        `Fontes verificadas conflitantes sobre ${label}; requer qualificação.`,
+      ],
+      metrics: [],
+      evidence: refs([...decisive, ...negatives]),
+    };
+  }
   if (decisive.length) {
     return {
       status: "CONFIRMED",

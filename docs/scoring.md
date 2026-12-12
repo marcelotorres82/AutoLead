@@ -31,10 +31,13 @@ Quem não passa recebe `NEEDS_RESEARCH`; metas de volume não alteram scores.
 Regras:
 
 - Só `FACT` verificado com URL decide; inferências e fontes não verificadas ficam pendentes.
+- Métricas e superfícies são lidas só da alegação verificada (`claim`); o restante do excerpt serve apenas para rejeitar (CVE, clientes, grupo, negação).
+- Tags amplas (`relevantSolutions`, tipo da evidência) indicam potencial, nunca confirmam WAAP/API sozinhas. Fontes verificadas que afirmam e negam a mesma superfície ficam pendentes.
+- Métricas negadas ("não tem 2.000 funcionários") não contam. Limites abertos são exportados com `max: null`.
 - Dado ausente nunca é zero: vira `PENDING_QUALIFICATION`.
 - Servidores não são inferidos de endpoints nem de empregados; "servidores públicos" contam como empregados. "Servidores" sem qualificador é ambíguo e não conta.
-- Usuários não são inferidos de empregados; usuários de aplicativo/clientes não contam.
-- "mais de N" vale N+1; "pelo menos N" vale N; "até/menos de N" só serve para reprovar; "cerca de/aproximadamente" nunca decide.
+- Usuários não são inferidos de empregados; usuários de aplicativo/clientes, "seats" e "contas de usuários" genéricos não contam.
+- "mais de N" vale N+1; "pelo menos N" vale N; "até/no máximo/menos de N" só serve para reprovar; "cerca de/aproximadamente" nunca decide.
 - Fontes verificadas conflitantes (uma passa, outra reprova) ficam pendentes.
 - Trechos com CVE, vulnerabilidade ou contexto global ("no mundo", "expostos na internet") não são métrica da empresa.
 - ICP abaixo de 50 (ou não calculado) impede `CONFIRMED`.

@@ -403,3 +403,107 @@ describe("tags amplas não confirmam WAAP/API (revisão Codex)", () => {
     ).toBe("PENDING_QUALIFICATION");
   });
 });
+
+describe("regressões da revisão Sourcery", () => {
+  const users = fact("A companhia tem 1.200 usuários internos.", {
+    sourceUrl: "https://www.exemplo.com.br/usuarios",
+  });
+
+  it("contagem negada de empregados não confirma", () => {
+    expect(
+      status("Workforce Protector", [
+        fact("A empresa não tem 2.000 funcionários."),
+        users,
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+  });
+
+  it("texto do excerpt alheio à alegação não confirma", () => {
+    expect(
+      status("Guardicore", [
+        fact("A empresa atua em logística.", {
+          excerpt:
+            "A empresa atua em logística. O concorrente opera 900 servidores virtuais.",
+        }),
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+    expect(
+      status("API Security", [
+        fact("A empresa atua em logística.", {
+          excerpt: "A empresa atua em logística. Parceiros publicam APIs.",
+        }),
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    "Cerca de 10-60 servidores físicos.",
+    "Entre 60 e 90 servidores físicos (estimativa).",
+  ])("faixa aproximada não decide: %s", (claim) => {
+    const result = status("Guardicore", [fact(claim)]);
+    expect(result.status).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    "No máximo 80 servidores físicos.",
+    "At most 80 servers.",
+    "No more than 80 servers.",
+  ])("limite superior não confirma: %s", (claim) => {
+    expect(status("Guardicore", [fact(claim)]).status).toBe(
+      "PENDING_QUALIFICATION",
+    );
+  });
+
+  it("'no máximo 40 servidores' reprova", () => {
+    expect(
+      status("Guardicore", [fact("No máximo 40 servidores físicos.")]).status,
+    ).toBe("INSUFFICIENT");
+  });
+
+  it.each(["Vende 5.000 seats.", "Tem 5.000 contas de usuários."])(
+    "seats/contas genéricas não são usuários corporativos: %s",
+    (claim) => {
+      expect(
+        status("Workforce Protector", [
+          fact("Tem 3.000 funcionários."),
+          fact(claim, { sourceUrl: "https://www.exemplo.com.br/seats" }),
+        ]).status,
+      ).toBe("PENDING_QUALIFICATION");
+    },
+  );
+
+  it("limite aberto vira null no JSON exportado", () => {
+    const result = status("Guardicore", [
+      fact("Mais de 100 servidores físicos."),
+    ]);
+    const exported = JSON.parse(JSON.stringify(result)) as {
+      metrics: Array<{ min: number; max: number | null }>;
+    };
+    expect(exported.metrics[0]).toMatchObject({ min: 101, max: null });
+    expect(result.status).toBe("CONFIRMED");
+  });
+
+  it("inferência anterior não suprime fato verificado duplicado", () => {
+    const claim = "A empresa opera 120 servidores físicos.";
+    const sourceUrl = "https://www.exemplo.com.br/ri";
+    expect(
+      status("Guardicore", [
+        fact(claim, { sourceUrl, statementKind: "INFERENCE" }),
+        fact(claim, { sourceUrl }),
+      ]).status,
+    ).toBe("CONFIRMED");
+  });
+
+  it("superfície afirmada e negada por fontes verificadas fica pendente", () => {
+    const result = status("WAAP", [
+      fact("A rede opera e-commerce com checkout próprio.", {
+        sourceUrl: "https://a.exemplo.com.br/loja",
+      }),
+      fact("A empresa não possui e-commerce.", {
+        sourceUrl: "https://b.exemplo.com.br/sobre",
+      }),
+    ]);
+    expect(result.status).toBe("PENDING_QUALIFICATION");
+    expect(result.reasons.join(" ")).toMatch(/conflitantes/);
+  });
+});
