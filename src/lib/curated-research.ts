@@ -14,6 +14,7 @@ import {
   type Solution,
 } from "@/lib/domain";
 import { evaluateCommercialEligibility } from "@/lib/purchase-fit";
+import { evaluateProductFit, type ProductFitReport } from "@/lib/product-fit";
 import type { SearchResult } from "@/lib/providers/types";
 
 /**
@@ -69,6 +70,7 @@ export type CuratedAccountScore = {
   eligible: boolean;
   qualificationStatus: "READY" | "NEEDS_RESEARCH";
   reasons: string[];
+  productFit: ProductFitReport;
   evidence: EvidenceRecord[];
 };
 
@@ -119,6 +121,10 @@ export function scoreCuratedAccount(
     eligible: eligibility.eligible,
     qualificationStatus: eligibility.qualificationStatus,
     reasons: [...new Set(eligibility.reasons)],
+    productFit: evaluateProductFit({
+      evidence,
+      icpScore: eligibility.purchaseFit.score,
+    }),
     evidence,
   };
 }
