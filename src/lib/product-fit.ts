@@ -327,7 +327,13 @@ function evaluateSurfaceProduct(
       textRegex.test(text)
     );
   });
-  const decisive = related.filter((item) => !isDecisiveEvidence(item));
+  // Tags amplas (relevantSolutions/type) só indicam potencial: confirmar
+  // exige menção explícita de aplicação web / API no próprio trecho.
+  const decisive = related.filter(
+    (item) =>
+      !isDecisiveEvidence(item) &&
+      textRegex.test(`${item.claim} ${item.excerpt ?? ""}`),
+  );
   const label =
     product === "WAAP" ? "aplicações web relevantes" : "APIs relevantes";
   const refs = (items: EvidenceRecord[]) =>

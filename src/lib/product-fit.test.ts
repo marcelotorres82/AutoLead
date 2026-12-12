@@ -369,3 +369,37 @@ describe("regressões da revisão independente", () => {
     },
   );
 });
+
+describe("tags amplas não confirmam WAAP/API (revisão Codex)", () => {
+  it("app móvel marcado como API Security fica pendente", () => {
+    expect(
+      status("API Security", [
+        fact("A empresa lançou um aplicativo para motoristas.", {
+          type: "mobile_app",
+          relevantSolutions: ["API Security"],
+        }),
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+  });
+
+  it("tipo 'integration' sem API explícita fica pendente", () => {
+    expect(
+      status("API Security", [
+        fact("A empresa concluiu a integração com o ERP.", {
+          type: "integration",
+          relevantSolutions: ["API Security"],
+        }),
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+  });
+
+  it("tag WAAP por 'pagamento' sem aplicação web fica pendente", () => {
+    expect(
+      status("WAAP", [
+        fact("A empresa renegociou prazos de pagamento.", {
+          relevantSolutions: ["WAAP"],
+        }),
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+  });
+});
