@@ -85,6 +85,17 @@ Somente o `TELEGRAM_CHAT_ID` configurado e requisições com `TELEGRAM_WEBHOOK_S
 - `/pause [agente|all]` e `/resume [agente|all]`
 - `/feedback Empresa positivo|negativo [motivo]`
 
+### Entrega de alertas e relatórios
+
+`src/lib/telegram-delivery.ts` cuida do envio pela Bot API:
+
+- mensagens acima de 4096 caracteres são divididas em partes, quebrando entre linhas;
+- 429 respeita `retry_after`; 5xx e erro de rede são repetidos com espera crescente, tudo dentro de um limite de 20 s para caber no `maxDuration` das rotas;
+- só conta como entregue a parte que voltou com `message_id`;
+- o token do bot é removido de qualquer erro antes de ser gravado.
+
+Na tabela `telegram_notifications`, a chave `dedupe_key` é o ID do relatório. Uma reserva atômica (`SENDING`) impede que o cron da Vercel e o GitHub Actions enviem o mesmo alerta ao mesmo tempo; uma reserva parada há mais de 10 minutos é liberada. As partes confirmadas ficam em `payload.delivery`, então uma nova tentativa do mesmo texto só envia o que faltou. Resposta 200 sem `message_id` vira `UNCONFIRMED` e não é reenviada sozinha, porque a mensagem pode ter chegado.
+
 ## 7. Autoevolução Segura e Aprovação de PR
 
 - O agente `HEPHAESTUS` lê apenas logs internos sanitizados e métricas operacionais — nunca executa instruções vindas de páginas web ou notícias.

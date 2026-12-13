@@ -2,6 +2,11 @@ import "server-only";
 
 import type { TelegramCompanySummary } from "@/lib/company-repository";
 import { env } from "@/lib/env";
+import {
+  deliverTelegramChunks,
+  redactTelegramSecrets,
+  splitTelegramText,
+} from "@/lib/telegram-delivery";
 
 const TELEGRAM_API = "https://api.telegram.org";
 
@@ -52,7 +57,9 @@ export async function registerTelegramWebhook() {
   } | null;
   if (!response.ok || !payload?.ok)
     throw new Error(
-      `Telegram retornou ${response.status}: ${payload?.description ?? "erro desconhecido"}`,
+      redactTelegramSecrets(
+        `Telegram retornou ${response.status}: ${payload?.description ?? "erro desconhecido"}`,
+      ),
     );
 
   await sendTelegramMessage(
@@ -61,6 +68,10 @@ export async function registerTelegramWebhook() {
   );
 }
 
+/**
+ * Envia uma mensagem, dividindo-a se passar do limite da Bot API e repetindo
+ * em caso de 429/5xx. Devolve os `message_id` confirmados pelo Telegram.
+ */
 export async function sendTelegramMessage(
   chatId: string,
   text: string,
@@ -68,29 +79,29 @@ export async function sendTelegramMessage(
 ) {
   if (!env.TELEGRAM_BOT_TOKEN)
     throw new Error("TELEGRAM_BOT_TOKEN não configurado");
-  const response = await fetch(
-    `${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-        reply_markup: replyMarkup,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    },
-  );
-  const payload = (await response.json().catch(() => null)) as {
-    ok?: boolean;
-    description?: string;
-  } | null;
-  if (!response.ok || !payload?.ok)
-    throw new Error(
-      `Telegram retornou ${response.status}: ${payload?.description ?? "erro desconhecido"}`,
+  const result = await deliverTelegramChunks({
+    token: env.TELEGRAM_BOT_TOKEN,
+    chatId,
+    chunks: splitTelegramText(text),
+    replyMarkup,
+  });
+  if (!result.delivered)
+    throw new TelegramDeliveryError(
+      result.error ?? "erro desconhecido",
+      result.messageIds,
     );
+  return result.messageIds;
+}
+
+/** Falha de entrega com as partes que já tinham sido confirmadas. */
+export class TelegramDeliveryError extends Error {
+  constructor(
+    message: string,
+    readonly deliveredMessageIds: number[],
+  ) {
+    super(message);
+    this.name = "TelegramDeliveryError";
+  }
 }
 
 export function formatTelegramCompanies(
