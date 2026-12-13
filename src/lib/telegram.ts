@@ -13,8 +13,10 @@ import { listIntelligenceEvents } from "@/lib/intelligence-repository";
 import { listVerticals } from "@/lib/operations-repository";
 import {
   escapeTelegramHtml,
+  formatTelegramCompanies,
   sendTelegramCompanies,
   sendTelegramMessage,
+  sendTelegramParts,
 } from "@/lib/providers/telegram";
 import {
   deliverTelegramChunks,
@@ -75,6 +77,12 @@ export async function sendDeduplicatedTelegramAlert(input: {
     | "MANUAL_TEST"
     | "AGENT_FAILURE";
   htmlText: string;
+  /**
+   * Mensagens já divididas pelo chamador (por exemplo, lista de empresas com
+   * cabeçalho em cada parte). Quando presente, substitui a divisão automática
+   * de `htmlText`.
+   */
+  htmlParts?: string[];
   payload?: Record<string, unknown>;
 }): Promise<{ sent: boolean; duplicate: boolean; error?: string }> {
   const token = env.TELEGRAM_BOT_TOKEN;
@@ -153,15 +161,22 @@ export async function sendDeduplicatedTelegramAlert(input: {
     if (!claimed) return { sent: false, duplicate: true };
 
     const storedPayload = (claimed.payload ?? {}) as Record<string, unknown>;
-    const fingerprint = telegramTextFingerprint(input.htmlText, input.chatId);
+    const chunks = (input.htmlParts ?? [input.htmlText]).flatMap((part) =>
+      splitTelegramText(part),
+    );
+    const fingerprint = telegramTextFingerprint(
+      chunks.join("\u0000"),
+      input.chatId,
+    );
     const withDelivery = (messageIds: number[]) => ({
       ...storedPayload,
+      ...(input.payload ?? {}),
       delivery: { fingerprint, messageIds },
     });
     const result = await deliverTelegramChunks({
       token,
       chatId: input.chatId,
-      chunks: splitTelegramText(input.htmlText),
+      chunks,
       alreadyDelivered: deliveredMessageIds(storedPayload, fingerprint),
       replyMarkup: keyboard,
       // Grava cada parte confirmada na hora: se a função for encerrada no meio
@@ -206,7 +221,11 @@ export async function sendDeduplicatedTelegramAlert(input: {
   }
 
   try {
-    await sendTelegramMessage(input.chatId, input.htmlText, keyboard);
+    await sendTelegramParts(
+      input.chatId,
+      input.htmlParts ?? [input.htmlText],
+      keyboard,
+    );
     return { sent: true, duplicate: false };
   } catch (error) {
     return {
@@ -509,18 +528,6 @@ export async function notifyTelegramResearchResult(
       onlyEligible: true,
     });
     const dedupeKey = `research-run:${runId}`;
-    if (isDatabaseConfigured()) {
-      const [existing] = await getDb()
-        .select({
-          id: telegramNotifications.id,
-          status: telegramNotifications.status,
-        })
-        .from(telegramNotifications)
-        .where(eq(telegramNotifications.dedupeKey, dedupeKey))
-        .limit(1);
-      if (existing?.status === "SENT") return;
-    }
-
     if (!eligible.length) {
       await sendDeduplicatedTelegramAlert({
         dedupeKey,
@@ -535,26 +542,20 @@ export async function notifyTelegramResearchResult(
       return;
     }
 
-    await sendTelegramCompanies(
-      env.TELEGRAM_CHAT_ID,
-      eligible,
-      `${eligible.length} conta${eligible.length === 1 ? " elegível" : "s elegíveis"} (ICP >= 50)`,
-    );
-
-    if (isDatabaseConfigured()) {
-      await getDb()
-        .insert(telegramNotifications)
-        .values({
-          dedupeKey,
-          chatId: env.TELEGRAM_CHAT_ID,
-          category: "VERIFIED_ALERT",
-          payload: { runId, created, eligible: eligible.length },
-          status: "SENT",
-          attempts: 1,
-          sentAt: new Date(),
-        })
-        .onConflictDoNothing({ target: telegramNotifications.dedupeKey });
-    }
+    // Mesmo caminho dos alertas: reserva atômica e retomada por parte, para
+    // que execuções simultâneas ou repetidas não dupliquem o relatório.
+    const result = await sendDeduplicatedTelegramAlert({
+      dedupeKey,
+      chatId: env.TELEGRAM_CHAT_ID,
+      category: "VERIFIED_ALERT",
+      htmlText: "",
+      htmlParts: formatTelegramCompanies(
+        eligible,
+        `${eligible.length} conta${eligible.length === 1 ? " elegível" : "s elegíveis"} (ICP >= 50)`,
+      ),
+      payload: { runId, created, eligible: eligible.length },
+    });
+    if (result.error) throw new Error(result.error);
   } catch (error) {
     console.error(
       JSON.stringify({

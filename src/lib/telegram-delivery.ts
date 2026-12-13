@@ -87,6 +87,9 @@ function hardSplit(plain: string, limit: number) {
       if (semicolon === -1 || semicolon >= cut) cut = ampersand;
     }
     if (cut <= 0) cut = limit;
+    // Não separar os dois códigos UTF-16 de um emoji.
+    const code = rest.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff && cut > 1) cut--;
     parts.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();
   }
@@ -98,15 +101,18 @@ function hardSplit(plain: string, limit: number) {
  * Divide HTML do Telegram em partes de até `limit` caracteres, preferindo
  * quebras de parágrafo e de linha. As mensagens do AutoLead abrem e fecham as
  * tags na mesma linha, então quebrar entre linhas mantém o HTML válido. Uma
- * linha sozinha maior que o limite perde a formatação e é cortada em espaços,
- * porque cortar no meio de uma tag faria o Telegram recusar a mensagem.
+ * linha sozinha maior que o limite da Bot API perde a formatação e é cortada
+ * em espaços, porque cortar no meio de uma tag faria o Telegram recusar a
+ * mensagem. `limit` é o tamanho alvo das partes; `maxLength` é o máximo que
+ * uma mensagem ou linha pode ter para seguir intacta.
  */
 export function splitTelegramText(
   text: string,
   limit: number = TELEGRAM_CHUNK_LENGTH,
+  maxLength: number = Math.max(limit, TELEGRAM_MAX_MESSAGE_LENGTH),
 ) {
   if (limit < 20) throw new Error("Limite de mensagem muito pequeno");
-  if (text.length <= limit) return text ? [text] : [];
+  if (text.length <= maxLength) return text ? [text] : [];
 
   const lines = text.split("\n");
   const chunks: string[] = [];
@@ -117,9 +123,15 @@ export function splitTelegramText(
   };
 
   for (const line of lines) {
-    if (line.length > limit) {
+    if (line.length > maxLength) {
       flush();
       chunks.push(...hardSplit(stripTags(line), limit));
+      continue;
+    }
+    if (line.length > limit) {
+      // Cabe numa mensagem sozinha: vai inteira, com a formatação.
+      flush();
+      chunks.push(line);
       continue;
     }
     const candidate = current ? `${current}\n${line}` : line;
@@ -258,7 +270,13 @@ export async function deliverTelegramChunks(
       };
     }
     messageIds.push(sentId);
-    await options.onChunkDelivered?.([...messageIds]);
+    // Falha ao gravar o progresso não pode perder a confirmação já recebida:
+    // os ids seguem em memória e são gravados no resultado final.
+    try {
+      await options.onChunkDelivered?.([...messageIds]);
+    } catch {
+      // ignorado de propósito
+    }
   }
 
   return { messageIds, delivered: true, requests };

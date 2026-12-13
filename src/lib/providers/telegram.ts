@@ -77,12 +77,24 @@ export async function sendTelegramMessage(
   text: string,
   replyMarkup?: TelegramReplyMarkup,
 ) {
+  return sendTelegramParts(chatId, splitTelegramText(text), replyMarkup);
+}
+
+/**
+ * Envia várias mensagens já prontas numa única entrega, com um só limite de
+ * tempo para todas elas.
+ */
+export async function sendTelegramParts(
+  chatId: string,
+  parts: string[],
+  replyMarkup?: TelegramReplyMarkup,
+) {
   if (!env.TELEGRAM_BOT_TOKEN)
     throw new Error("TELEGRAM_BOT_TOKEN não configurado");
   const result = await deliverTelegramChunks({
     token: env.TELEGRAM_BOT_TOKEN,
     chatId,
-    chunks: splitTelegramText(text),
+    chunks: parts.flatMap((part) => splitTelegramText(part)),
     replyMarkup,
   });
   if (!result.delivered)
@@ -148,6 +160,5 @@ export async function sendTelegramCompanies(
   companies: TelegramCompanySummary[],
   title: string,
 ) {
-  for (const message of formatTelegramCompanies(companies, title))
-    await sendTelegramMessage(chatId, message);
+  await sendTelegramParts(chatId, formatTelegramCompanies(companies, title));
 }

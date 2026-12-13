@@ -62,12 +62,33 @@ describe("splitTelegramText", () => {
 
   it("corta linha gigante sem partir tags nem entidades HTML", () => {
     const text = `<b>${"palavra &amp; ".repeat(800)}</b>`;
-    const chunks = splitTelegramText(text, 500);
+    const chunks = splitTelegramText(text, 500, 500);
     expect(chunks.length).toBeGreaterThan(1);
     for (const chunk of chunks) {
       expect(chunk.length).toBeLessThanOrEqual(500);
       expect(chunk).not.toMatch(/[<>]/);
       expect(chunk).not.toMatch(/&(?!amp;)/);
+    }
+  });
+
+  it("mantém intacta mensagem de uma linha entre 3900 e 4096 caracteres", () => {
+    const text = `<b>${"x".repeat(4000)}</b>`;
+    expect(text.length).toBeGreaterThan(3900);
+    expect(splitTelegramText(text)).toEqual([text]);
+  });
+
+  it("linha longa que cabe no limite da Bot API vai inteira e formatada", () => {
+    const longLine = `<b>${"y".repeat(4080)}</b>`;
+    const text = ["<b>Título</b>", longLine, "fim"].join("\n");
+    const chunks = splitTelegramText(text);
+    expect(chunks).toEqual(["<b>Título</b>", longLine, "fim"]);
+  });
+
+  it("não separa emoji ao cortar linha gigante", () => {
+    const text = "a" + "😀".repeat(3000);
+    for (const chunk of splitTelegramText(text, 101, 101)) {
+      expect(chunk).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+      expect(chunk).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
     }
   });
 
@@ -319,6 +340,22 @@ describe("limites de tempo e confirmação", () => {
       },
     });
     expect(progress).toEqual([[100], [100, 101]]);
+  });
+
+  it("falha ao gravar o progresso não perde a confirmação", async () => {
+    const { fetchImpl, calls } = fakeTelegram([]);
+    const result = await deliverTelegramChunks({
+      token: TOKEN,
+      chatId: "42",
+      chunks: ["a", "b"],
+      fetchImpl,
+      sleep: noSleep,
+      onChunkDelivered: () => {
+        throw new Error("banco indisponível");
+      },
+    });
+    expect(result).toMatchObject({ delivered: true, messageIds: [100, 101] });
+    expect(calls).toHaveLength(2);
   });
 
   it("marca 200 sem message_id como não confirmado", async () => {
