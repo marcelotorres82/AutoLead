@@ -264,9 +264,18 @@ export async function deliverTelegramChunks(
   return { messageIds, delivered: true, requests };
 }
 
-/** Impressão digital do texto, para só retomar a mesma mensagem. */
-export function telegramTextFingerprint(text: string) {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+/**
+ * Impressão digital do destino e do texto, para só retomar a mesma mensagem
+ * no mesmo chat. Se `TELEGRAM_CHAT_ID` mudar entre tentativas, a entrega
+ * recomeça do início no chat novo.
+ */
+export function telegramTextFingerprint(text: string, chatId: string) {
+  return createHash("sha256")
+    .update(chatId)
+    .update("\0")
+    .update(text)
+    .digest("hex")
+    .slice(0, 16);
 }
 
 /**

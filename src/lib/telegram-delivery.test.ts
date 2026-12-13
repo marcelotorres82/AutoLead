@@ -349,7 +349,7 @@ describe("limites de tempo e confirmação", () => {
 });
 
 describe("deliveredMessageIds", () => {
-  const fp = telegramTextFingerprint("relatório");
+  const fp = telegramTextFingerprint("relatório", "42");
 
   it("lê ids gravados numa tentativa anterior do mesmo texto", () => {
     expect(
@@ -361,12 +361,23 @@ describe("deliveredMessageIds", () => {
   });
 
   it("recomeça quando o texto mudou entre as tentativas", () => {
-    const other = telegramTextFingerprint("relatório atualizado");
+    const other = telegramTextFingerprint("relatório atualizado", "42");
     expect(other).not.toBe(fp);
     expect(
       deliveredMessageIds(
         { delivery: { fingerprint: fp, messageIds: [5] } },
         other,
+      ),
+    ).toEqual([]);
+  });
+
+  it("recomeça quando o chat de destino mudou", () => {
+    const otherChat = telegramTextFingerprint("relatório", "99");
+    expect(otherChat).not.toBe(fp);
+    expect(
+      deliveredMessageIds(
+        { delivery: { fingerprint: fp, messageIds: [5] } },
+        otherChat,
       ),
     ).toEqual([]);
   });

@@ -153,7 +153,7 @@ export async function sendDeduplicatedTelegramAlert(input: {
     if (!claimed) return { sent: false, duplicate: true };
 
     const storedPayload = (claimed.payload ?? {}) as Record<string, unknown>;
-    const fingerprint = telegramTextFingerprint(input.htmlText);
+    const fingerprint = telegramTextFingerprint(input.htmlText, input.chatId);
     const withDelivery = (messageIds: number[]) => ({
       ...storedPayload,
       delivery: { fingerprint, messageIds },
