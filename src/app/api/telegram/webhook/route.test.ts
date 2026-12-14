@@ -122,12 +122,63 @@ describe("POST /api/telegram/webhook", () => {
     );
   });
 
-  it("marca o update como concluído depois de executar", async () => {
-    const res = await POST(authorizedUpdate(10));
+  it("marca o update como concluído só depois de executar", async () => {
+    let resolveHandler: () => void = () => {};
+    handleTelegramTextMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (resolveHandler = resolve)),
+    );
+    const pending = POST(authorizedUpdate(10));
+    await vi.waitFor(() =>
+      expect(handleTelegramTextMock).toHaveBeenCalledTimes(1),
+    );
+    expect(finishMock).not.toHaveBeenCalled();
+    resolveHandler();
+    const res = await pending;
     expect(res.status).toBe(200);
-    expect(claimMock).toHaveBeenCalledWith("999888777", 10);
-    expect(handleTelegramTextMock).toHaveBeenCalledTimes(1);
+    expect(claimMock).toHaveBeenCalledWith("999888777", 10, {
+      reclaimStale: false,
+    });
     expect(finishMock).toHaveBeenCalledWith("telegram-update:10", "DONE");
+  });
+
+  it.each([
+    ["/feedback Acme positivo", false],
+    ["/pause all", false],
+    ["/resume all", false],
+    ["/status", true],
+    ["/empresas 10", true],
+    ["/pesquisar Retail", true],
+  ])("%s: reclaimStale = %s", async (text, reclaimStale) => {
+    await POST(authorizedUpdate(30, text));
+    expect(claimMock).toHaveBeenCalledWith("999888777", 30, { reclaimStale });
+  });
+
+  it("reenvio enquanto a primeira execução roda: 503 sem executar", async () => {
+    claimMock.mockResolvedValueOnce({
+      status: "in_flight",
+      key: "telegram-update:31",
+    });
+    const res = await POST(authorizedUpdate(31));
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("60");
+    expect(handleTelegramTextMock).not.toHaveBeenCalled();
+    expect(finishMock).not.toHaveBeenCalled();
+  });
+
+  it("execução abandonada de /feedback: não repete, marca FAILED e avisa", async () => {
+    claimMock.mockResolvedValueOnce({
+      status: "abandoned",
+      key: "telegram-update:32",
+    });
+    const res = await POST(authorizedUpdate(32));
+    expect(res.status).toBe(200);
+    expect(handleTelegramTextMock).not.toHaveBeenCalled();
+    expect(finishMock).toHaveBeenCalledWith(
+      "telegram-update:32",
+      "FAILED",
+      "Abandoned",
+    );
+    expect(sendMessageMock).toHaveBeenCalledTimes(1);
   });
 
   it("não executa de novo um update_id reenviado pelo Telegram", async () => {
@@ -164,17 +215,37 @@ describe("POST /api/telegram/webhook", () => {
     );
   });
 
-  it("logs não expõem o token do bot", async () => {
-    handleTelegramTextMock.mockRejectedValueOnce(
-      new Error("POST /bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ/sendMessage 502"),
+  it("logs não expõem token do bot nem texto do comando", async () => {
+    const dbError = new Error(
+      "Failed query: insert ... params: Acme Segredo,motivo X /bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      { cause: Object.assign(new Error("x"), { code: "23505" }) },
     );
-    await POST(authorizedUpdate(18));
+    dbError.name = "DrizzleQueryError";
+    handleTelegramTextMock.mockRejectedValueOnce(dbError);
+    await POST(authorizedUpdate(18, "/feedback Acme Segredo positivo motivo X"));
     const logged = vi.mocked(console.error).mock.calls.flat().join("\n");
-    expect(logged).toContain("sendMessage 502");
+    expect(logged).toContain("DrizzleQueryError:23505");
     expect(logged).not.toContain("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    expect(logged).not.toContain("Acme Segredo");
+    expect(logged).not.toContain("motivo X");
   });
 
-  it.each(["/empresas 10", "/status", "/pesquisar Retail", "/pause all"])(
+  it.each(["/pause all", "/resume all"])(
+    "%s que falha: não repete (grava auditoria) e avisa",
+    async (text) => {
+      handleTelegramTextMock.mockRejectedValueOnce(new Error("502"));
+      const res = await POST(authorizedUpdate(21, text));
+      expect(res.status).toBe(200);
+      expect(releaseMock).not.toHaveBeenCalled();
+      expect(finishMock).toHaveBeenCalledWith(
+        "telegram-update:21",
+        "FAILED",
+        "Error",
+      );
+    },
+  );
+
+  it.each(["/empresas 10", "/status", "/pesquisar Retail"])(
     "%s que falha: libera a reserva e responde 500 para o Telegram reenviar",
     async (text) => {
       handleTelegramTextMock.mockRejectedValueOnce(new Error("502"));
@@ -219,6 +290,7 @@ describe("POST /api/telegram/webhook", () => {
     handleTelegramTextMock.mockRejectedValueOnce(new Error("falhou"));
     const res = await POST(authorizedUpdate(15));
     expect(res.status).toBe(500);
+    expect(handleTelegramTextMock).toHaveBeenCalledTimes(1);
     expect(finishMock).not.toHaveBeenCalled();
     expect(sendMessageMock).not.toHaveBeenCalled();
   });
@@ -227,6 +299,7 @@ describe("POST /api/telegram/webhook", () => {
     claimMock.mockResolvedValueOnce({ status: "untracked" });
     const res = await POST(authorizedUpdate(16));
     expect(res.status).toBe(200);
+    expect(handleTelegramTextMock).toHaveBeenCalledTimes(1);
     expect(finishMock).not.toHaveBeenCalled();
   });
 

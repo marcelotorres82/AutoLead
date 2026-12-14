@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, lte, or, sql } from "drizzle-orm";
 import { getDb, isDatabaseConfigured } from "@/db";
 import { researchCache } from "@/db/schema";
 
@@ -23,10 +23,25 @@ import { researchCache } from "@/db/schema";
 
 export const TELEGRAM_UPDATE_KIND = "telegram_update";
 export const TELEGRAM_UPDATE_TTL_MS = 3 * 86_400_000;
+/**
+ * Uma reserva `PROCESSING` mais antiga que isto foi abandonada (a rota tem
+ * `maxDuration = 30`): a função morreu ou a resposta da reserva se perdeu.
+ */
+export const TELEGRAM_UPDATE_STALE_MS = 60_000;
 
 export type TelegramUpdateClaim =
+  /** Reservado agora: execute o comando. */
   | { status: "claimed"; key: string }
+  /** Já concluído (DONE/FAILED): ignore o reenvio. */
   | { status: "duplicate"; key: string }
+  /** Outra execução está em andamento: peça reenvio mais tarde. */
+  | { status: "in_flight"; key: string }
+  /**
+   * Execução anterior abandonada de comando não repetível: pode ter gravado
+   * algo, então não execute de novo; avise o usuário.
+   */
+  | { status: "abandoned"; key: string }
+  /** Sem banco: não há deduplicação. */
   | { status: "untracked" };
 
 export function telegramUpdateKey(updateId: number) {
@@ -34,32 +49,80 @@ export function telegramUpdateKey(updateId: number) {
 }
 
 /**
- * Reserva o `update_id`. Retorna `duplicate` se ele já foi (ou está sendo)
- * processado e `untracked` quando não há banco configurado. Erros de banco são
- * propagados: nada foi executado, então o webhook pode pedir reenvio.
+ * Reserva o `update_id` de forma atômica. Uma reserva vencida sempre pode ser
+ * reaproveitada; uma `PROCESSING` abandonada só quando `reclaimStale` (comando
+ * que pode ser repetido sem efeito duplicado). Erros de banco são propagados:
+ * o webhook responde 503 e o Telegram reenvia.
  */
 export async function claimTelegramUpdate(
   chatId: string,
   updateId: number,
+  options: { reclaimStale: boolean },
   now = new Date(),
 ): Promise<TelegramUpdateClaim> {
   if (!isDatabaseConfigured()) return { status: "untracked" };
+  const db = getDb();
   const key = telegramUpdateKey(updateId);
   const value = { status: "PROCESSING", chatId, updateId };
   const expiresAt = new Date(now.getTime() + TELEGRAM_UPDATE_TTL_MS);
-  const rows = await getDb()
+  const staleBefore = new Date(now.getTime() - TELEGRAM_UPDATE_STALE_MS);
+  const expired = lte(researchCache.expiresAt, now);
+  const rows = await db
     .insert(researchCache)
-    .values({ cacheKey: key, kind: TELEGRAM_UPDATE_KIND, value, expiresAt })
+    .values({
+      cacheKey: key,
+      kind: TELEGRAM_UPDATE_KIND,
+      value,
+      expiresAt,
+      updatedAt: now,
+    })
     .onConflictDoUpdate({
       target: researchCache.cacheKey,
       set: { kind: TELEGRAM_UPDATE_KIND, value, expiresAt, updatedAt: now },
-      // Só reaproveita reserva vencida; uma reserva válida é duplicata.
-      setWhere: lte(researchCache.expiresAt, now),
+      setWhere: options.reclaimStale
+        ? or(
+            expired,
+            and(
+              sql`${researchCache.value}->>'status' = 'PROCESSING'`,
+              lte(researchCache.updatedAt, staleBefore),
+            ),
+          )
+        : expired,
     })
     .returning({ id: researchCache.id });
-  return rows.length
-    ? { status: "claimed", key }
-    : { status: "duplicate", key };
+
+  if (rows.length) {
+    await purgeExpiredTelegramUpdates(now).catch(() => undefined);
+    return { status: "claimed", key };
+  }
+
+  const [existing] = await db
+    .select({
+      status: sql<string | null>`${researchCache.value}->>'status'`,
+      updatedAt: researchCache.updatedAt,
+    })
+    .from(researchCache)
+    .where(eq(researchCache.cacheKey, key))
+    .limit(1);
+  // Liberada entre as duas consultas: outra execução falhou e pediu reenvio.
+  if (!existing) return { status: "in_flight", key };
+  if (existing.status !== "PROCESSING") return { status: "duplicate", key };
+  return new Date(existing.updatedAt).getTime() > staleBefore.getTime()
+    ? { status: "in_flight", key }
+    : { status: "abandoned", key };
+}
+
+/** Remove reservas vencidas para a tabela não crescer sem limite. */
+export async function purgeExpiredTelegramUpdates(now = new Date()) {
+  if (!isDatabaseConfigured()) return;
+  await getDb()
+    .delete(researchCache)
+    .where(
+      and(
+        eq(researchCache.kind, TELEGRAM_UPDATE_KIND),
+        lte(researchCache.expiresAt, now),
+      ),
+    );
 }
 
 /** Remove tokens de bot (formato `123456:ABC...`) de mensagens de erro. */

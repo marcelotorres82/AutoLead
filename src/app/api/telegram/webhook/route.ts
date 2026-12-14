@@ -10,7 +10,6 @@ import {
   describeErrorSafely,
   finishTelegramUpdate,
   releaseTelegramUpdate,
-  redactTelegramToken,
   type TelegramUpdateClaim,
 } from "@/lib/telegram-update-dedupe";
 
@@ -58,25 +57,38 @@ export async function POST(request: Request) {
   }
 
   const updateId = parsed.data.update_id;
+  const text = parsed.data.message.text;
+  const repeatable = isRepeatableCommand(text);
   let claim: TelegramUpdateClaim;
   try {
-    claim = await claimTelegramUpdate(chatId, updateId);
+    claim = await claimTelegramUpdate(chatId, updateId, {
+      reclaimStale: repeatable,
+    });
   } catch (error) {
     // Nada foi executado: o Telegram pode reenviar com segurança.
     log("error", "telegram_update_claim_failed", updateId, error);
-    return NextResponse.json(
-      { error: "Falha ao registrar comando" },
-      { status: 503 },
-    );
+    return retryLater("Falha ao registrar comando");
   }
 
+  if (claim.status === "in_flight") {
+    // Outra execução ainda está em andamento: não confirma, pede reenvio.
+    log("warn", "telegram_update_in_flight", updateId);
+    return retryLater("Comando em processamento");
+  }
   if (claim.status === "duplicate") {
     log("warn", "telegram_update_duplicate", updateId);
     return NextResponse.json({ ok: true, duplicate: true });
   }
+  if (claim.status === "abandoned") {
+    // Execução anterior de comando não repetível foi interrompida e pode ter
+    // gravado algo: não repete e avisa o usuário.
+    log("warn", "telegram_update_abandoned", updateId);
+    await failWithoutRetry(chatId, updateId, claim.key, "Abandoned");
+    return NextResponse.json({ ok: false });
+  }
 
   try {
-    await handleTelegramText(chatId, parsed.data.message.text, updateId);
+    await handleTelegramText(chatId, text, updateId);
   } catch (error) {
     log("error", "telegram_update_failed", updateId, error);
     if (claim.status === "untracked") {
@@ -86,10 +98,10 @@ export async function POST(request: Request) {
         { status: 500 },
       );
     }
-    // Comandos que podem ser repetidos sem duplicar efeito (consultas, pausa,
-    // e /pesquisar, cuja execução é chaveada pelo update_id) liberam a reserva
-    // e respondem 500 para o Telegram reenviar, como antes.
-    if (!isNonIdempotentCommand(parsed.data.message.text)) {
+    // Comandos repetíveis (consultas e /pesquisar, cuja execução é chaveada
+    // pelo update_id) liberam a reserva e respondem 500 para o Telegram
+    // reenviar, como antes.
+    if (repeatable) {
       const released = await releaseTelegramUpdate(claim.key).then(
         () => true,
         (releaseError) => {
@@ -103,20 +115,11 @@ export async function POST(request: Request) {
           { status: 500 },
         );
     }
-    await finishTelegramUpdate(
-      claim.key,
-      "FAILED",
-      describeErrorSafely(error),
-    ).catch((finishError) =>
-      log("error", "telegram_update_finish_failed", updateId, finishError),
-    );
-    // Responde 200 para o Telegram não reenviar um comando que pode já ter
-    // gravado algo (ex.: /feedback) e avisa o usuário para conferir.
-    await sendTelegramMessage(
+    await failWithoutRetry(
       chatId,
-      "Não consegui concluir esse comando. Ele não será repetido automaticamente: confira o resultado e envie de novo se precisar.",
-    ).catch((notifyError) =>
-      log("error", "telegram_update_notify_failed", updateId, notifyError),
+      updateId,
+      claim.key,
+      describeErrorSafely(error),
     );
     return NextResponse.json({ ok: false });
   }
@@ -129,15 +132,47 @@ export async function POST(request: Request) {
   return NextResponse.json({ ok: true });
 }
 
-/** /feedback grava uma linha nova a cada execução: não pode ser repetido. */
-function isNonIdempotentCommand(text: string) {
-  return parseTelegramCommand(text).type === "feedback";
+/**
+ * Comandos que gravam algo a cada execução não podem ser repetidos:
+ * `/feedback` insere uma linha e `/pause`/`/resume` gravam auditoria.
+ */
+function isRepeatableCommand(text: string) {
+  const { type } = parseTelegramCommand(text);
+  return type !== "feedback" && type !== "pause" && type !== "resume";
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+function retryLater(error: string) {
+  return NextResponse.json(
+    { error },
+    { status: 503, headers: { "retry-after": "60" } },
+  );
 }
 
+/**
+ * Responde sem pedir reenvio: grava FAILED (só classe e código do erro) e
+ * avisa o usuário para conferir e reenviar.
+ */
+async function failWithoutRetry(
+  chatId: string,
+  updateId: number,
+  key: string,
+  reason: string,
+) {
+  await finishTelegramUpdate(key, "FAILED", reason).catch((finishError) =>
+    log("error", "telegram_update_finish_failed", updateId, finishError),
+  );
+  await sendTelegramMessage(
+    chatId,
+    "Não consegui concluir esse comando. Ele não será repetido automaticamente: confira o resultado e envie de novo se precisar.",
+  ).catch((notifyError) =>
+    log("error", "telegram_update_notify_failed", updateId, notifyError),
+  );
+}
+
+/**
+ * Logs só com classe e código do erro: mensagens do Drizzle trazem a SQL e os
+ * parâmetros, que podem conter o texto do comando.
+ */
 function log(
   level: "warn" | "error",
   message: string,
@@ -148,9 +183,7 @@ function log(
     level,
     message,
     updateId,
-    ...(error === undefined
-      ? {}
-      : { error: redactTelegramToken(errorMessage(error)).slice(0, 300) }),
+    ...(error === undefined ? {} : { error: describeErrorSafely(error) }),
   };
   if (level === "error") console.error(JSON.stringify(entry));
   else console.warn(JSON.stringify(entry));
