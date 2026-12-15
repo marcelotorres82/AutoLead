@@ -9,6 +9,7 @@ import {
   findKnownCompaniesInSources,
   inferVerticalAndSubsegment,
   mergeSearchResults,
+  rotateB2BQueries,
   runDailyResearch,
   shouldBypassSearchCache,
 } from "@/lib/research";
@@ -249,18 +250,33 @@ describe("empresas já conhecidas contam como repetidas", () => {
           "Escola Exemplo | LinkedIn",
           "https://br.linkedin.com/company/escola-exemplo",
         ),
+        source(
+          "Loja Modelo - CNPJ 12.345.678/0001-90 | Econodata",
+          "https://www.econodata.com.br/consulta-empresa/12345678000190",
+        ),
         source("Nova Empresa", "https://novaempresa.com.br"),
       ],
       inventory,
     );
-    expect([...found].sort()).toEqual(["jamef.com.br", "nome:escola exemplo"]);
+    expect([...found].sort()).toEqual([
+      "jamef.com.br",
+      "lojamodelo.com.br",
+      "nome:escola exemplo",
+    ]);
   });
 
   it("não conta portal de notícias ou de vagas como empresa conhecida", () => {
     expect(
       findKnownCompaniesInSources(
-        [source("Jamef expande", "https://g1.globo.com/economia/jamef")],
-        [...inventory, { name: "Globo", domain: "globo.com", aliases: [] }],
+        [
+          source("Jamef expande", "https://g1.globo.com/economia/jamef"),
+          source("Vaga de SRE", "https://portal.gupy.io/job/12345"),
+        ],
+        [
+          ...inventory,
+          { name: "Globo", domain: "globo.com", aliases: [] },
+          { name: "Gupy", domain: "gupy.io", aliases: [] },
+        ],
       ).size,
     ).toBe(0);
   });
@@ -275,19 +291,40 @@ describe("empresas já conhecidas contam como repetidas", () => {
           { name: "Nova Empresa", domain: "novaempresa.com.br" },
         ],
         inventory,
-        persistedDuplicates: 1,
       }),
     ).toBe(2);
   });
 
-  it("nunca conta menos que as repetidas vistas ao salvar", () => {
+  it("conta uma vez a empresa sugerida em dobro na mesma rodada", () => {
     expect(
       countRepeatedCompanies({
         results: [],
-        candidates: [],
+        candidates: [
+          { name: "Jamef", domain: "jamef.com.br" },
+          { name: "Jamef Transportes", domain: "www.jamef.com.br" },
+          { name: "Nova Empresa", domain: "novaempresa.com.br" },
+          { name: "Nova Empresa", domain: "novaempresa.com.br" },
+        ],
         inventory,
-        persistedDuplicates: 3,
       }),
-    ).toBe(3);
+    ).toBe(2);
+  });
+});
+
+describe("buscas em LinkedIn e diretórios", () => {
+  const queries = ["varejo Brasil site:br.linkedin.com/company funcionários"];
+  it("mudam de região a cada rodada no critério em texto livre", () => {
+    expect(rotateB2BQueries(queries, "varejo", 0)).toEqual(queries);
+    expect(rotateB2BQueries(queries, "varejo", 1)).toEqual([
+      `${queries[0]} São Paulo`,
+    ]);
+  });
+  it("ficam iguais quando o critério é um LinkedIn ou CNPJ", () => {
+    expect(
+      rotateB2BQueries(queries, "https://www.linkedin.com/company/acme", 3),
+    ).toEqual(queries);
+    expect(rotateB2BQueries(queries, "CNPJ 12.345.678/0001-90", 3)).toEqual(
+      queries,
+    );
   });
 });

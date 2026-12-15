@@ -284,22 +284,59 @@ export function findKnownCompaniesInSources(
 }
 
 /**
- * Repetidas da rodada: empresas já cadastradas que apareceram nas fontes ou
- * que a análise sugeriu. Cada empresa conta uma vez.
+ * Repetidas da rodada, cada empresa uma vez: empresas já cadastradas que
+ * apareceram nas fontes ou que a análise sugeriu, e empresas que a análise
+ * sugeriu mais de uma vez na mesma rodada.
  */
 export function countRepeatedCompanies(input: {
   results: SearchResult[];
   candidates: Array<{ name: string; domain: string }>;
   inventory: CompanyInventoryItem[];
-  persistedDuplicates: number;
 }) {
   const repeated = findKnownCompaniesInSources(input.results, input.inventory);
   const index = indexKnownCompanies(input.inventory);
+  const batch = indexKnownCompanies([]);
   for (const candidate of input.candidates) {
-    const key = matchKnownCompany(index, candidate);
-    if (key) repeated.add(key);
+    const known = matchKnownCompany(index, candidate);
+    if (known) {
+      repeated.add(known);
+      continue;
+    }
+    const item = { name: candidate.name, domain: candidate.domain, aliases: [] };
+    const earlier = matchKnownCompany(batch, candidate);
+    if (earlier) {
+      repeated.add(earlier);
+      continue;
+    }
+    const key = inventoryKey(item);
+    const domain = normalizeDomain(item.domain);
+    if (domain) batch.byDomain.set(registrableDomain(domain), key);
+    const name = normalizeName(item.name);
+    if (name.length >= 3) batch.byName.set(name, key);
   }
-  return Math.max(input.persistedDuplicates, repeated.size);
+  return repeated.size;
+}
+
+/**
+ * Buscas em LinkedIn e diretórios para um critério em texto livre também
+ * mudam de região a cada rodada. Um LinkedIn ou CNPJ colado no critério
+ * identifica uma empresa só, então essas buscas ficam como estão.
+ */
+export function rotateB2BQueries(
+  queries: string[],
+  criteria: string | undefined,
+  rotation: number,
+) {
+  const requested = criteria?.trim() ?? "";
+  if (
+    !queries.length ||
+    /linkedin\.com\/company\//i.test(requested) ||
+    extractCnpjsFromText(requested).length > 0
+  )
+    return queries;
+  const region =
+    searchRegions[Math.max(0, Math.floor(rotation)) % searchRegions.length];
+  return region ? queries.map((query) => `${query} ${region}`) : queries;
 }
 
 export function mergeSearchResults(
@@ -763,11 +800,17 @@ export async function runDailyResearch(
           .where(eq(verticals.active, true));
 
     // Só as verticais já configuradas na taxonomia do repositório.
-    const activeVerticalNames = activeVerticalRows
-      .map((item) => item.name)
-      .filter((name) => name in verticalTaxonomy);
+    // A ordem segue a taxonomia, para o ciclo não depender da ordem do banco.
+    const activeVerticalSet = new Set(activeVerticalRows.map((item) => item.name));
+    const activeVerticalNames = verticalNames.filter((name) =>
+      activeVerticalSet.has(name),
+    );
 
-    const b2bQueries = buildB2BTargetedQueries(criteria);
+    const b2bQueries = rotateB2BQueries(
+      buildB2BTargetedQueries(criteria),
+      criteria,
+      previousResearch.previousRuns,
+    );
     const queries = Array.from(
       new Set([
         ...b2bQueries,
@@ -990,7 +1033,6 @@ export async function runDailyResearch(
       results: uniqueResults,
       candidates,
       inventory,
-      persistedDuplicates: persisted.duplicateCount,
     });
     const queued = kind === "daily" ? await buildDailyLeadQueue(date) : 0;
     const durationMs = Date.now() - started;

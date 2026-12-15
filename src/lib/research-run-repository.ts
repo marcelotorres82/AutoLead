@@ -238,8 +238,8 @@ export async function summarizePreviousCompanyResearch(
   const db = getDb();
   const requested = criteria?.trim();
   const sameCriteria = requested
-    ? sql`${researchRuns.metadata} ->> 'criteria' = ${requested}`
-    : sql`coalesce(${researchRuns.metadata} ->> 'criteria', '') = ''`;
+    ? sql`trim(${researchRuns.metadata} ->> 'criteria') = ${requested}`
+    : sql`trim(coalesce(${researchRuns.metadata} ->> 'criteria', '')) = ''`;
   const companyResearch = sql`coalesce(${researchRuns.metadata} ->> 'researchType', 'companies') = 'companies'`;
   const previous = and(ne(researchRuns.id, runId), sameCriteria, companyResearch);
   const [totals] = await db
