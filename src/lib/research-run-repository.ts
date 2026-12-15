@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { researchRuns, researchStageRuns } from "@/db/schema";
 
@@ -224,4 +224,36 @@ export async function markResearchRunFailed(id: string, message: string) {
       updatedAt: new Date(),
     })
     .where(eq(researchRuns.id, id));
+}
+
+/**
+ * Rodadas anteriores de pesquisa de empresas com o mesmo critério (ou sem
+ * critério). Serve para variar as buscas e para saber se a última rodada
+ * igual trouxe empresas novas.
+ */
+export async function summarizePreviousCompanyResearch(
+  runId: string,
+  criteria?: string,
+) {
+  const db = getDb();
+  const requested = criteria?.trim();
+  const sameCriteria = requested
+    ? sql`${researchRuns.metadata} ->> 'criteria' = ${requested}`
+    : sql`coalesce(${researchRuns.metadata} ->> 'criteria', '') = ''`;
+  const companyResearch = sql`coalesce(${researchRuns.metadata} ->> 'researchType', 'companies') = 'companies'`;
+  const previous = and(ne(researchRuns.id, runId), sameCriteria, companyResearch);
+  const [totals] = await db
+    .select({ total: count() })
+    .from(researchRuns)
+    .where(previous);
+  const [last] = await db
+    .select({ foundCount: researchRuns.foundCount })
+    .from(researchRuns)
+    .where(and(previous, eq(researchRuns.status, "completed")))
+    .orderBy(desc(researchRuns.completedAt))
+    .limit(1);
+  return {
+    previousRuns: Number(totals?.total ?? 0),
+    lastFoundCount: last ? (last.foundCount ?? 0) : null,
+  };
 }
