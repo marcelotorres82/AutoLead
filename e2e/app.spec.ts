@@ -159,6 +159,19 @@ test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem ov
   await page.goto("/companies/demo-aurora");
   await expect(page.getByText("ICP (Purchase Fit)")).toBeVisible();
   await expect(page.getByText("Feedback humano (precisão)")).toBeVisible();
+  // Fit por produto: sem servidores comprovados nos dados de demonstração,
+  // Guardicore fica pendente (dado ausente não vira zero nem confirmação).
+  await expect(page.getByText("Fit por produto Akamai")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Fit Guardicore" })
+      .getByText("Pendente de qualificação"),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(391);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // Responsividade sem overflow horizontal em 390, 768 e 1440px
   const shotDir = process.env.CAPTURE_SCREENSHOTS_DIR;

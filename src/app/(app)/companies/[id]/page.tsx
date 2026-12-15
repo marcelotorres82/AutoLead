@@ -1,4 +1,5 @@
 "use client";
+import { ProductFitPanel } from "@/components/product-fit-panel";
 import { QualificationPanel } from "@/components/qualification-panel";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -39,7 +40,10 @@ export default function CompanyDetail() {
       const response = await fetch(`/api/companies/${c.id}/feedback`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ rating, reason: feedbackNote.trim() || undefined }),
+        body: JSON.stringify({
+          rating,
+          reason: feedbackNote.trim() || undefined,
+        }),
       });
       if (!response.ok) throw new Error("Não foi possível registrar feedback");
       toast.success("Feedback humano registrado nas métricas de precisão");
@@ -532,9 +536,13 @@ export default function CompanyDetail() {
             </CardContent>
           </Card>
 
+          <ProductFitPanel company={c} />
+
           <Card>
             <CardHeader>
-              <CardTitle className="text-sm">Feedback humano (precisão)</CardTitle>
+              <CardTitle className="text-sm">
+                Feedback humano (precisão)
+              </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <input
