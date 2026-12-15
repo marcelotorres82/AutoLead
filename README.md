@@ -124,6 +124,15 @@ curl -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
 
 Comandos disponíveis: `/empresas 10`, `/vertical Retail 10`, `/verticais`, `/pesquisar geral`, `/pesquisar Retail` e `/ajuda`. Somente o `TELEGRAM_CHAT_ID` configurado é aceito. Pesquisas rodam no workflow durável e o bot envia os nomes das novas empresas quando a execução termina.
 
+Cada `update_id` é executado no máximo uma vez depois de concluído: o webhook reserva o identificador em `research_cache` (`kind = telegram_update`, validade de 3 dias, sem o texto da mensagem) antes de rodar o comando. Reservas vencidas são apagadas a cada nova reserva.
+
+- Reenvio de um update já concluído é ignorado (200).
+- Reenvio de um update ainda em processamento recebe 503 com `Retry-After`, para o Telegram tentar de novo depois.
+- Comandos que gravam algo a cada execução (`/feedback`, `/pause`, `/resume`) não são repetidos: se falharem, ou se a execução anterior tiver sido interrompida há mais de 60 s, o webhook responde 200, grava `FAILED` (só a classe e o código do erro) e avisa no chat para conferir e reenviar.
+- Os demais comandos (consultas e `/pesquisar`, cuja execução é chaveada pelo `update_id`) liberam a reserva quando falham e respondem 500. Uma reserva interrompida há mais de 60 s é retomada no reenvio.
+- Se a reserva não puder ser gravada, nada é executado e o webhook responde 503. Sem banco configurado, o comportamento anterior é mantido.
+- Os logs do webhook trazem só a classe e o código do erro, nunca o texto do comando.
+
 ## Exportação, backup e restauração
 
 - CSV é UTF-8 com BOM, escapa aspas/quebras e neutraliza células iniciadas por `=`, `+`, `-` ou `@`.
