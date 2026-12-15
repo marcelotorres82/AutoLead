@@ -50,6 +50,9 @@ jobs:
     # Só roda depois dos gates rápidos, para não gastar minutos com código que
     # já falhou em lint/typecheck/unitários.
     needs: quality-gates
+    # Só em pull_request: o push na mesma branch já roda os gates rápidos e
+    # repetir o E2E nos dois eventos dobraria os minutos gastos.
+    if: github.event_name == 'pull_request'
     timeout-minutes: 20
     steps:
       - name: Checkout repository

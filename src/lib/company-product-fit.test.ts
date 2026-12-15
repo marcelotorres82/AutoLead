@@ -121,6 +121,15 @@ describe("productFitForCompany", () => {
     expect(report.products.Guardicore.status).toBe("PENDING_QUALIFICATION");
   });
 
+  it("fato não verificado (statementKind FACT) não confirma Guardicore", () => {
+    const report = productFitForCompany({
+      evidenceDetails: [{ ...SERVERS_50, verified: false }],
+      purchaseFitScore: 80,
+      hasFinancialEvidence: true,
+    });
+    expect(report.products.Guardicore.status).toBe("PENDING_QUALIFICATION");
+  });
+
   it("Workforce: 1501 empregados sem usuários comprovados fica pendente", () => {
     const report = productFitForCompany({
       evidenceDetails: [detail("A companhia tem 1.501 funcionários.")],

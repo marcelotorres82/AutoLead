@@ -54,6 +54,17 @@ export function ProductFitPanel({
       <CardContent className="space-y-3">
         {akamaiProducts.map((product) => {
           const result = report.products[product];
+          // Guardicore e Workforce decidem por métricas: mostra a fonte de cada
+          // número usado (decisivos primeiro), com URL e data.
+          const refs = result.evidence.length
+            ? result.evidence
+            : [...result.metrics]
+                .sort((a, b) => Number(b.decisive) - Number(a.decisive))
+                .map((metric) => ({
+                  claim: `"${metric.matchedText}" — ${metric.claim}`,
+                  sourceUrl: metric.sourceUrl,
+                  date: metric.date,
+                }));
           return (
             <section
               key={product}
@@ -74,11 +85,11 @@ export function ProductFitPanel({
                   • {reason}
                 </p>
               ))}
-              {result.evidence.slice(0, 2).map((ref) => {
+              {refs.slice(0, 2).map((ref, index) => {
                 const href = safeExternalHref(ref.sourceUrl);
                 return (
                   <p
-                    key={`${ref.sourceUrl}-${ref.claim}`}
+                    key={`${index}-${ref.sourceUrl}`}
                     className="text-[11px] text-slate-500 dark:text-slate-400"
                   >
                     {href ? (
