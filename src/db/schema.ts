@@ -778,7 +778,7 @@ export const telegramNotifications = pgTable(
     chatId: text("chat_id").notNull(),
     category: text("category").notNull(), // DAILY_DIGEST | VERIFIED_ALERT | RFP_ALERT | INCIDENT_ALERT | MANUAL_TEST | AGENT_FAILURE
     payload: jsonb("payload"),
-    status: text("status").notNull().default("PENDING"), // PENDING | SENT | FAILED
+    status: text("status").notNull().default("PENDING"), // PENDING | SENDING | SENT | FAILED | UNCONFIRMED
     attempts: integer("attempts").notNull().default(0),
     lastError: text("last_error"),
     sentAt: timestamp("sent_at", { withTimezone: true }),

@@ -1,12 +1,9 @@
 import "server-only";
 
-import { eq, ilike, isNull, and } from "drizzle-orm";
+import { and, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, isDatabaseConfigured } from "@/db";
 import { companies, telegramNotifications } from "@/db/schema";
-import {
-  listAgentStatuses,
-  setAgentPaused,
-} from "@/lib/agents/orchestrator";
+import { listAgentStatuses, setAgentPaused } from "@/lib/agents/orchestrator";
 import { recordCompanyFeedback } from "@/lib/analytics-repository";
 import { listCompanySummaries } from "@/lib/company-repository";
 import { dateInSaoPaulo } from "@/lib/domain";
@@ -16,9 +13,18 @@ import { listIntelligenceEvents } from "@/lib/intelligence-repository";
 import { listVerticals } from "@/lib/operations-repository";
 import {
   escapeTelegramHtml,
+  formatTelegramCompanies,
   sendTelegramCompanies,
   sendTelegramMessage,
+  sendTelegramParts,
 } from "@/lib/providers/telegram";
+import {
+  deliverTelegramChunks,
+  deliveredMessageIds,
+  redactTelegramSecrets,
+  splitTelegramText,
+  telegramTextFingerprint,
+} from "@/lib/telegram-delivery";
 import {
   parseTelegramCommand,
   resolveTelegramVertical,
@@ -32,6 +38,9 @@ const keyboard = {
   ],
   resize_keyboard: true as const,
 };
+
+/** Tempo após o qual uma reserva SENDING é considerada abandonada. */
+const STALE_SENDING_MS = 10 * 60 * 1000;
 
 const helpMessage = `<b>Atlas Command Center · IRIS</b> 📡
 
@@ -68,9 +77,16 @@ export async function sendDeduplicatedTelegramAlert(input: {
     | "MANUAL_TEST"
     | "AGENT_FAILURE";
   htmlText: string;
+  /**
+   * Mensagens já divididas pelo chamador (por exemplo, lista de empresas com
+   * cabeçalho em cada parte). Quando presente, substitui a divisão automática
+   * de `htmlText`.
+   */
+  htmlParts?: string[];
   payload?: Record<string, unknown>;
 }): Promise<{ sent: boolean; duplicate: boolean; error?: string }> {
-  if (!env.TELEGRAM_BOT_TOKEN) {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  if (!token) {
     return {
       sent: false,
       duplicate: false,
@@ -81,7 +97,10 @@ export async function sendDeduplicatedTelegramAlert(input: {
   if (isDatabaseConfigured()) {
     const db = getDb();
     const [existing] = await db
-      .select({ id: telegramNotifications.id, status: telegramNotifications.status })
+      .select({
+        id: telegramNotifications.id,
+        status: telegramNotifications.status,
+      })
       .from(telegramNotifications)
       .where(eq(telegramNotifications.dedupeKey, input.dedupeKey))
       .limit(1);
@@ -110,36 +129,113 @@ export async function sendDeduplicatedTelegramAlert(input: {
 
     if (!record) return { sent: false, duplicate: true };
 
-    try {
-      await sendTelegramMessage(input.chatId, input.htmlText, keyboard);
+    // Reserva atômica: só quem muda o status para SENDING envia. Evita que
+    // duas execuções simultâneas (cron da Vercel e GitHub Actions, por
+    // exemplo) mandem a mesma mensagem. Uma reserva presa por queda do
+    // processo volta a ficar disponível depois de STALE_SENDING_MS.
+    const staleBefore = new Date(Date.now() - STALE_SENDING_MS);
+    const [claimed] = await db
+      .update(telegramNotifications)
+      .set({
+        status: "SENDING",
+        attempts: sql`${telegramNotifications.attempts} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(telegramNotifications.id, record.id),
+          or(
+            inArray(telegramNotifications.status, ["PENDING", "FAILED"]),
+            and(
+              eq(telegramNotifications.status, "SENDING"),
+              lt(telegramNotifications.updatedAt, staleBefore),
+            ),
+          ),
+        ),
+      )
+      .returning({
+        attempts: telegramNotifications.attempts,
+        payload: telegramNotifications.payload,
+      });
+
+    if (!claimed) return { sent: false, duplicate: true };
+
+    const storedPayload = (claimed.payload ?? {}) as Record<string, unknown>;
+    const chunks = (input.htmlParts ?? [input.htmlText]).flatMap((part) =>
+      splitTelegramText(part),
+    );
+    const fingerprint = telegramTextFingerprint(
+      chunks.join("\u0000"),
+      input.chatId,
+    );
+    const withDelivery = (messageIds: number[]) => ({
+      ...storedPayload,
+      ...(input.payload ?? {}),
+      delivery: { fingerprint, messageIds },
+    });
+    const result = await deliverTelegramChunks({
+      token,
+      chatId: input.chatId,
+      chunks,
+      alreadyDelivered: deliveredMessageIds(storedPayload, fingerprint),
+      replyMarkup: keyboard,
+      // Grava cada parte confirmada na hora: se a função for encerrada no meio
+      // de um relatório longo, a próxima tentativa não repete o que já chegou.
+      // Também renova updatedAt, mantendo a reserva SENDING viva.
+      onChunkDelivered: async (messageIds) => {
+        await db
+          .update(telegramNotifications)
+          .set({ payload: withDelivery(messageIds), updatedAt: new Date() })
+          .where(eq(telegramNotifications.id, record.id));
+      },
+    });
+    const payload = withDelivery(result.messageIds);
+
+    if (result.delivered) {
       await db
         .update(telegramNotifications)
         .set({
           status: "SENT",
-          attempts: 1,
+          payload,
           sentAt: new Date(),
           lastError: null,
           updatedAt: new Date(),
         })
         .where(eq(telegramNotifications.id, record.id));
       return { sent: true, duplicate: false };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      await db
-        .update(telegramNotifications)
-        .set({
-          status: "FAILED",
-          attempts: 1,
-          lastError: msg.slice(0, 300),
-          updatedAt: new Date(),
-        })
-        .where(eq(telegramNotifications.id, record.id));
-      return { sent: false, duplicate: false, error: msg };
     }
+
+    const msg = redactTelegramSecrets(result.error ?? "erro desconhecido");
+    await db
+      .update(telegramNotifications)
+      .set({
+        // UNCONFIRMED não volta para a fila: o Telegram aceitou a chamada e a
+        // mensagem pode ter chegado. Reenviar arriscaria duplicar no chat.
+        status: result.unconfirmed ? "UNCONFIRMED" : "FAILED",
+        payload,
+        lastError: msg.slice(0, 300),
+        updatedAt: new Date(),
+      })
+      .where(eq(telegramNotifications.id, record.id));
+    return { sent: false, duplicate: false, error: msg };
   }
 
-  await sendTelegramMessage(input.chatId, input.htmlText, keyboard);
-  return { sent: true, duplicate: false };
+  try {
+    await sendTelegramParts(
+      input.chatId,
+      input.htmlParts ?? [input.htmlText],
+      keyboard,
+    );
+    return { sent: true, duplicate: false };
+  } catch (error) {
+    return {
+      sent: false,
+      duplicate: false,
+      error: redactTelegramSecrets(
+        error instanceof Error ? error.message : String(error),
+      ),
+    };
+  }
 }
 
 export async function handleTelegramText(
@@ -242,7 +338,11 @@ export async function handleTelegramText(
   }
 
   if (command.type === "pause") {
-    const res = await setAgentPaused(command.target, true, `telegram:${chatId}`);
+    const res = await setAgentPaused(
+      command.target,
+      true,
+      `telegram:${chatId}`,
+    );
     return sendTelegramMessage(
       chatId,
       `<b>Pausa aplicada</b> ⏸️\n\nAlvo: ${escapeTelegramHtml(res.target)} (${res.updated} agente(s) pausado(s)).`,
@@ -428,15 +528,6 @@ export async function notifyTelegramResearchResult(
       onlyEligible: true,
     });
     const dedupeKey = `research-run:${runId}`;
-    if (isDatabaseConfigured()) {
-      const [existing] = await getDb()
-        .select({ id: telegramNotifications.id, status: telegramNotifications.status })
-        .from(telegramNotifications)
-        .where(eq(telegramNotifications.dedupeKey, dedupeKey))
-        .limit(1);
-      if (existing?.status === "SENT") return;
-    }
-
     if (!eligible.length) {
       await sendDeduplicatedTelegramAlert({
         dedupeKey,
@@ -451,26 +542,20 @@ export async function notifyTelegramResearchResult(
       return;
     }
 
-    await sendTelegramCompanies(
-      env.TELEGRAM_CHAT_ID,
-      eligible,
-      `${eligible.length} conta${eligible.length === 1 ? " elegível" : "s elegíveis"} (ICP >= 50)`,
-    );
-
-    if (isDatabaseConfigured()) {
-      await getDb()
-        .insert(telegramNotifications)
-        .values({
-          dedupeKey,
-          chatId: env.TELEGRAM_CHAT_ID,
-          category: "VERIFIED_ALERT",
-          payload: { runId, created, eligible: eligible.length },
-          status: "SENT",
-          attempts: 1,
-          sentAt: new Date(),
-        })
-        .onConflictDoNothing({ target: telegramNotifications.dedupeKey });
-    }
+    // Mesmo caminho dos alertas: reserva atômica e retomada por parte, para
+    // que execuções simultâneas ou repetidas não dupliquem o relatório.
+    const result = await sendDeduplicatedTelegramAlert({
+      dedupeKey,
+      chatId: env.TELEGRAM_CHAT_ID,
+      category: "VERIFIED_ALERT",
+      htmlText: "",
+      htmlParts: formatTelegramCompanies(
+        eligible,
+        `${eligible.length} conta${eligible.length === 1 ? " elegível" : "s elegíveis"} (ICP >= 50)`,
+      ),
+      payload: { runId, created, eligible: eligible.length },
+    });
+    if (result.error) throw new Error(result.error);
   } catch (error) {
     console.error(
       JSON.stringify({
