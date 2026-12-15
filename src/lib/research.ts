@@ -22,6 +22,7 @@ import {
   hasBrazilOperationEvidence,
   isForbiddenSectorCompany,
   normalizeDomain,
+  normalizeName,
   verticalNames,
   verticalTaxonomy,
   type AnalyzedCompany,
@@ -40,7 +41,10 @@ import type {
   SearchResult,
 } from "@/lib/providers/types";
 import { searchWithCache } from "@/lib/research-cache";
-import { updateResearchRunMetadata } from "@/lib/research-run-repository";
+import {
+  summarizePreviousCompanyResearch,
+  updateResearchRunMetadata,
+} from "@/lib/research-run-repository";
 import {
   completeResearchStage,
   failResearchStage,
@@ -50,76 +54,252 @@ import { safeCompareSecrets } from "@/lib/security";
 
 const running = new Set<string>();
 
+/** Limite de buscas por rodada (cota gratuita dos provedores). */
+const maxQueriesPerRun = 8;
+
 export function cronAuthorized(header: string | null, secret?: string) {
   if (!secret || !header) return false;
   return safeCompareSecrets(header, `Bearer ${secret}`);
 }
 
+/**
+ * Regiões usadas para variar as buscas a cada rodada. A primeira entrada é
+ * vazia: a busca nacional continua fazendo parte do ciclo.
+ */
+export const searchRegions = [
+  "",
+  "São Paulo",
+  "Rio de Janeiro",
+  "Minas Gerais",
+  "Rio Grande do Sul",
+  "Paraná",
+  "Santa Catarina",
+  "Bahia",
+  "Pernambuco",
+  "Ceará",
+  "Goiás",
+  "Distrito Federal",
+  "Espírito Santo",
+] as const;
+
+const verticalNegativeFilter =
+  '-banco -fintech -pagamento -adquirente -maquininha -telecom -operadora -ISP -"consultoria de TI" -"serviços gerenciados de TI" -"empresa de tecnologia" -"software house"';
+
+const verticalQueryTiers: Array<(base: string, year: number) => string> = [
+  // Tier 1: Crescimento recente
+  (base, year) =>
+    `${base} empresas "série A" OR "série B" OR "aporte" OR "funding" ${year} ${verticalNegativeFilter}`,
+  // Tier 2: Infraestrutura digital
+  (base, year) =>
+    `${base} empresas "transformação digital" OR "APIs" OR "cloud-native" OR "cloud computing" ${year} ${verticalNegativeFilter}`,
+  // Tier 3: Segurança focada
+  (base, year) =>
+    `${base} "segurança da informação" OR "CISO" OR "AppSec" OR "DevSecOps" vagas ${year} ${verticalNegativeFilter}`,
+  // Tier 4: Vagas técnicas
+  (base, year) =>
+    `site:linkedin.com/jobs ${base} "DevOps" OR "SRE" OR "segurança" OR "engineer" ${year} ${verticalNegativeFilter}`,
+  // Tier 5: Notícias e expansão
+  (base, year) =>
+    `${base} "abriu filial" OR "inaugurou" OR "expansão" OR "novo escritório" notícias ${year} ${verticalNegativeFilter}`,
+  // Tier 6: Canais digitais
+  (base) =>
+    `${base} site:.com.br plataforma digital e-commerce portal clientes ${verticalNegativeFilter}`,
+];
+
+const criteriaQueryTemplates: Array<
+  (requested: string, year: number) => string
+> = [
+  (requested) =>
+    `${requested} empresas com operação no Brasil número de funcionários integrantes`,
+  (requested) =>
+    `${requested} investimento cloud inteligência artificial transformação digital site oficial`,
+  (requested) =>
+    `${requested} empresas brasileiras site:.com.br plataforma digital e-commerce APIs`,
+  (requested) => `${requested} Brasil site:linkedin.com/company`,
+  (requested, year) =>
+    `${requested} Brasil vagas expansão fusão novos contratos ${year}`,
+  (requested) => `${requested} grandes empresas brasileiras site oficial`,
+  (requested, year) =>
+    `${requested} maiores empresas do Brasil ranking ${year}`,
+  (requested, year) =>
+    `${requested} Brasil "segurança da informação" OR "CISO" OR "DevSecOps" vagas ${year}`,
+  (requested, year) =>
+    `${requested} Brasil "nova unidade" OR "novo centro de distribuição" OR "inaugura" notícias ${year}`,
+  (requested) =>
+    `${requested} Brasil "migração para nuvem" OR "transformação digital" case cliente`,
+];
+
+/** Número de buscas de uma rodada com critério informado. */
+export const criteriaQueriesPerRun = 5;
+
+function verticalSearchFocuses(vertical: string): string[] {
+  if (!(vertical in verticalTaxonomy)) return [vertical];
+  const subverticals = verticalTaxonomy[
+    vertical as keyof typeof verticalTaxonomy
+  ] as readonly string[];
+  // Primeiro a vertical inteira (todas as subverticais), depois cada uma.
+  return [
+    `${vertical} (${subverticals.join(" OR ")})`,
+    ...(subverticals.length > 1
+      ? subverticals.map((subvertical) => `${vertical} (${subvertical})`)
+      : []),
+  ];
+}
+
+export type SearchQueryOptions = {
+  /**
+   * Quantas rodadas iguais já aconteceram. Cada valor gera um conjunto
+   * diferente de buscas, para que rodadas seguidas não repitam as mesmas.
+   */
+  rotation?: number;
+  /** Quantas buscas devolver. */
+  limit?: number;
+};
+
 export function buildSearchQueries(
   criteria?: string,
   activeVerticals: readonly string[] = verticalNames,
+  options: SearchQueryOptions = {},
 ) {
   const requested = criteria?.trim();
   const year = new Date().getFullYear();
+  const rotation = Math.max(0, Math.floor(options.rotation ?? 0));
 
   if (requested) {
-    return [
-      `${requested} empresas com operação no Brasil número de funcionários integrantes`,
-      `${requested} investimento cloud inteligência artificial transformação digital site oficial`,
-      `${requested} empresas brasileiras site:.com.br plataforma digital e-commerce APIs`,
-      `${requested} Brasil site:linkedin.com/company`,
-      `${requested} Brasil vagas expansão fusão novos contratos ${year}`,
-    ];
+    const limit = Math.min(
+      options.limit ?? criteriaQueriesPerRun,
+      criteriaQueryTemplates.length,
+    );
+    // Percorre os modelos de busca; a cada volta completa muda a região.
+    return Array.from({ length: limit }, (_, index) => {
+      const position = rotation * limit + index;
+      const template =
+        criteriaQueryTemplates[position % criteriaQueryTemplates.length];
+      const lap = Math.floor(position / criteriaQueryTemplates.length);
+      const region = searchRegions[lap % searchRegions.length];
+      return `${template(requested, year)}${region ? ` ${region}` : ""}`;
+    });
   }
 
-  const tiers: string[][] = [[], [], [], [], [], []];
-
-  for (const vertical of activeVerticals) {
-    const subverticals =
-      vertical in verticalTaxonomy
-        ? verticalTaxonomy[vertical as keyof typeof verticalTaxonomy].join(
-            " OR ",
-          )
-        : "";
-
-    const baseVertical = `empresas com operação no Brasil ${vertical}${subverticals ? ` (${subverticals})` : ""}`;
-    const negFilter =
-      '-banco -fintech -pagamento -adquirente -maquininha -telecom -operadora -ISP -"consultoria de TI" -"serviços gerenciados de TI" -"empresa de tecnologia" -"software house"';
-
-    tiers[5].push(
-      `${baseVertical} site:.com.br plataforma digital e-commerce portal clientes ${negFilter}`,
-    );
-    // Tier 1: Crescimento recente
-    tiers[0].push(
-      `${baseVertical} empresas "série A" OR "série B" OR "aporte" OR "funding" ${year} ${negFilter}`,
-    );
-
-    // Tier 2: Infraestrutura digital
-    tiers[1].push(
-      `${baseVertical} empresas "transformação digital" OR "APIs" OR "cloud-native" OR "cloud computing" ${year} ${negFilter}`,
-    );
-
-    // Tier 3: Segurança focada
-    tiers[2].push(
-      `${baseVertical} "segurança da informação" OR "CISO" OR "AppSec" OR "DevSecOps" vagas ${year} ${negFilter}`,
-    );
-
-    // Tier 4: Vagas técnicas
-    tiers[3].push(
-      `site:linkedin.com/jobs ${baseVertical} "DevOps" OR "SRE" OR "segurança" OR "engineer" ${year} ${negFilter}`,
-    );
-
-    // Tier 5: Notícias e expansão
-    tiers[4].push(
-      `${baseVertical} "abriu filial" OR "inaugurou" OR "expansão" OR "novo escritório" notícias ${year} ${negFilter}`,
-    );
+  const verticalsToSearch = activeVerticals;
+  if (!verticalsToSearch.length) return [];
+  const limit =
+    options.limit ?? verticalsToSearch.length * verticalQueryTiers.length;
+  const queries: string[] = [];
+  // As verticais se alternam busca a busca, então todas as verticais ativas
+  // entram no ciclo. A cada volta muda o ângulo (tier), o foco (subvertical)
+  // e a região, e cada rodada continua de onde a anterior parou.
+  for (let index = 0; index < limit; index += 1) {
+    const position = rotation * limit + index;
+    const vertical = verticalsToSearch[position % verticalsToSearch.length];
+    const lap = Math.floor(position / verticalsToSearch.length);
+    const focuses = verticalSearchFocuses(vertical);
+    const focus =
+      focuses[Math.floor(lap / verticalQueryTiers.length) % focuses.length];
+    const region = searchRegions[lap % searchRegions.length];
+    const tier = verticalQueryTiers[lap % verticalQueryTiers.length];
+    const base = `empresas com operação no Brasil ${focus}${region ? ` em ${region}` : ""}`;
+    queries.push(tier(base, year));
   }
+  return Array.from(new Set(queries));
+}
 
-  return activeVerticals.flatMap((_, index) =>
-    tiers
-      .map((tier) => tier[index])
-      .filter((query): query is string => Boolean(query)),
-  );
+/**
+ * A memória de 24 h das buscas só ajuda quando a rodada anterior rendeu
+ * empresas. Se a última rodada igual não trouxe nenhuma nova, busca de novo.
+ */
+export function shouldBypassSearchCache(input: {
+  forceRefresh: boolean;
+  previousFoundCount?: number | null;
+}) {
+  if (input.forceRefresh) return true;
+  return input.previousFoundCount === 0;
+}
+
+type KnownCompanyIndex = {
+  byDomain: Map<string, string>;
+  byName: Map<string, string>;
+};
+
+function inventoryKey(item: CompanyInventoryItem) {
+  const domain = normalizeDomain(item.domain);
+  return domain
+    ? registrableDomain(domain)
+    : `nome:${normalizeName(item.name)}`;
+}
+
+function indexKnownCompanies(
+  inventory: CompanyInventoryItem[],
+): KnownCompanyIndex {
+  const byDomain = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const item of inventory) {
+    const key = inventoryKey(item);
+    const domain = normalizeDomain(item.domain);
+    if (domain) byDomain.set(registrableDomain(domain), key);
+    for (const name of [item.name, item.tradeName, ...item.aliases]) {
+      const normalized = name ? normalizeName(name) : "";
+      if (normalized.length >= 3) byName.set(normalized, key);
+    }
+  }
+  return { byDomain, byName };
+}
+
+function matchKnownCompany(
+  index: KnownCompanyIndex,
+  candidate: { name?: string; domain?: string },
+) {
+  const domain = normalizeDomain(candidate.domain ?? "");
+  if (domain) {
+    const key = index.byDomain.get(registrableDomain(domain));
+    if (key) return key;
+  }
+  const name = normalizeName(candidate.name ?? "");
+  return name.length >= 3 ? index.byName.get(name) : undefined;
+}
+
+/**
+ * Empresas já cadastradas que apareceram nas fontes da rodada. A análise as
+ * descarta antes de contar, então elas entram aqui como repetidas.
+ */
+export function findKnownCompaniesInSources(
+  results: SearchResult[],
+  inventory: CompanyInventoryItem[],
+): Set<string> {
+  const index = indexKnownCompanies(inventory);
+  const found = new Set<string>();
+  for (const result of results) {
+    const directory = parseDirectoryOrLinkedInSource(result);
+    const key = directory
+      ? matchKnownCompany(index, {
+          name: directory.companyName,
+          domain: directory.inferredDomain,
+        })
+      : isIgnoredDiscoveryDomain(normalizeDomain(result.url))
+        ? undefined
+        : matchKnownCompany(index, { domain: result.url });
+    if (key) found.add(key);
+  }
+  return found;
+}
+
+/**
+ * Repetidas da rodada: empresas já cadastradas que apareceram nas fontes ou
+ * que a análise sugeriu. Cada empresa conta uma vez.
+ */
+export function countRepeatedCompanies(input: {
+  results: SearchResult[];
+  candidates: Array<{ name: string; domain: string }>;
+  inventory: CompanyInventoryItem[];
+  persistedDuplicates: number;
+}) {
+  const repeated = findKnownCompaniesInSources(input.results, input.inventory);
+  const index = indexKnownCompanies(input.inventory);
+  for (const candidate of input.candidates) {
+    const key = matchKnownCompany(index, candidate);
+    if (key) repeated.add(key);
+  }
+  return Math.max(input.persistedDuplicates, repeated.size);
 }
 
 export function mergeSearchResults(
@@ -289,6 +469,14 @@ function detectCityFromText(text: string): { city: string; state: string } {
     if (pattern.test(text)) return { city, state };
   }
   return { city: "", state: "" };
+}
+
+function isIgnoredDiscoveryDomain(domain: string) {
+  if (!domain) return true;
+  for (const ignored of ignoredDiscoveryDomains) {
+    if (domain === ignored || domain.endsWith(`.${ignored}`)) return true;
+  }
+  return false;
 }
 
 export function extractDeterministicCandidates(
@@ -555,13 +743,17 @@ export async function runDailyResearch(
       kind,
       stage: "searching",
     });
-    const searchStage = await startResearchStage({
-      researchRunId: runId,
-      stage: "DISCOVERY_SEARCH",
-      provider: searchProvider.name,
-      payload: { criteria, forceRefresh },
+    // Cada rodada igual continua o ciclo de buscas de onde a anterior parou,
+    // e a memória de 24 h é ignorada quando a última rodada igual não trouxe
+    // nenhuma empresa nova.
+    const previousResearch = await summarizePreviousCompanyResearch(
+      runId,
+      criteria,
+    );
+    const bypassSearchCache = shouldBypassSearchCache({
+      forceRefresh,
+      previousFoundCount: previousResearch.lastFoundCount,
     });
-    activeStageId = searchStage.id;
 
     const activeVerticalRows = criteria
       ? []
@@ -570,21 +762,44 @@ export async function runDailyResearch(
           .from(verticals)
           .where(eq(verticals.active, true));
 
-    const activeVerticalNames = activeVerticalRows.map((item) => item.name);
+    // Só as verticais já configuradas na taxonomia do repositório.
+    const activeVerticalNames = activeVerticalRows
+      .map((item) => item.name)
+      .filter((name) => name in verticalTaxonomy);
 
+    const b2bQueries = buildB2BTargetedQueries(criteria);
     const queries = Array.from(
       new Set([
-        ...buildB2BTargetedQueries(criteria),
-        ...buildSearchQueries(criteria, activeVerticalNames),
+        ...b2bQueries,
+        ...buildSearchQueries(criteria, activeVerticalNames, {
+          rotation: previousResearch.previousRuns,
+          limit: criteria?.trim()
+            ? criteriaQueriesPerRun
+            : maxQueriesPerRun - b2bQueries.length,
+        }),
       ]),
-    ).slice(0, 8);
+    ).slice(0, maxQueriesPerRun);
+    const searchStage = await startResearchStage({
+      researchRunId: runId,
+      stage: "DISCOVERY_SEARCH",
+      provider: searchProvider.name,
+      payload: {
+        criteria,
+        forceRefresh,
+        bypassSearchCache,
+        rotation: previousResearch.previousRuns,
+        previousFoundCount: previousResearch.lastFoundCount,
+        queries,
+      },
+    });
+    activeStageId = searchStage.id;
     const searches: PromiseSettledResult<SearchResult[]>[] = [];
     for (let offset = 0; offset < queries.length; offset += 4) {
       const batch = queries.slice(offset, offset + 4);
       searches.push(
         ...(await Promise.allSettled(
           batch.map((query) =>
-            searchWithCache(searchProvider, query, 14, forceRefresh),
+            searchWithCache(searchProvider, query, 14, bypassSearchCache),
           ),
         )),
       );
@@ -771,6 +986,12 @@ export async function runDailyResearch(
       metadata: persisted,
     });
     activeStageId = undefined;
+    const duplicateCount = countRepeatedCompanies({
+      results: uniqueResults,
+      candidates,
+      inventory,
+      persistedDuplicates: persisted.duplicateCount,
+    });
     const queued = kind === "daily" ? await buildDailyLeadQueue(date) : 0;
     const durationMs = Date.now() - started;
     await db
@@ -784,7 +1005,7 @@ export async function runDailyResearch(
         outputTokens: estimatedOutputTokens,
         durationMs,
         foundCount: persisted.created,
-        duplicateCount: persisted.duplicateCount,
+        duplicateCount,
         errors: [...errors, ...providerErrors],
         completedAt: new Date(),
         updatedAt: new Date(),
@@ -800,7 +1021,7 @@ export async function runDailyResearch(
       kind,
       durationMs,
       created: persisted.created,
-      duplicateCount: persisted.duplicateCount,
+      duplicateCount,
       queued,
       provider: providerName,
     });
@@ -808,7 +1029,7 @@ export async function runDailyResearch(
       status: "completed" as const,
       date,
       created: persisted.created,
-      duplicateCount: persisted.duplicateCount,
+      duplicateCount,
       durationMs,
       provider: providerName,
       estimatedCost: 0,

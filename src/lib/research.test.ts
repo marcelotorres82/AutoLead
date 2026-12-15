@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { verticalNames } from "@/lib/domain";
 import {
   buildSearchQueries,
+  countRepeatedCompanies,
+  criteriaQueriesPerRun,
   cronAuthorized,
   extractDeterministicCandidates,
+  findKnownCompaniesInSources,
   inferVerticalAndSubsegment,
   mergeSearchResults,
   runDailyResearch,
+  shouldBypassSearchCache,
 } from "@/lib/research";
 describe("cron", () => {
   it("autentica bearer", () => {
@@ -133,5 +138,156 @@ describe("extração por regras sem alucinação", () => {
     expect(company.employees).toBe("");
     expect(company.size).toBe("Não comprovado");
     expect(company.waapScore).toBe(0);
+  });
+});
+
+describe("buscas que mudam a cada rodada", () => {
+  it("rodadas seguidas sem critério não repetem as mesmas buscas", () => {
+    const first = buildSearchQueries(undefined, verticalNames, {
+      rotation: 0,
+      limit: 8,
+    });
+    const second = buildSearchQueries(undefined, verticalNames, {
+      rotation: 1,
+      limit: 8,
+    });
+    expect(first).toHaveLength(8);
+    expect(second).toHaveLength(8);
+    expect(second.filter((query) => first.includes(query))).toEqual([]);
+  });
+
+  it("todas as verticais ativas entram no ciclo, não só as duas primeiras", () => {
+    const covered = new Set<string>();
+    for (let rotation = 0; rotation < 2; rotation += 1) {
+      for (const query of buildSearchQueries(undefined, verticalNames, {
+        rotation,
+        limit: 8,
+      })) {
+        for (const vertical of verticalNames)
+          if (query.includes(`Brasil ${vertical} (`)) covered.add(vertical);
+      }
+    }
+    expect([...covered].sort()).toEqual([...verticalNames].sort());
+  });
+
+  it("usa só as verticais ativas recebidas e nenhuma outra", () => {
+    const queries = buildSearchQueries(undefined, ["Retail", "Education"], {
+      rotation: 3,
+      limit: 8,
+    });
+    expect(queries.length).toBeGreaterThan(0);
+    for (const query of queries)
+      expect(/Brasil (Retail|Education) \(/.test(query)).toBe(true);
+    expect(buildSearchQueries(undefined, [], { rotation: 1 })).toEqual([]);
+  });
+
+  it("com o tempo busca cada subvertical e várias regiões", () => {
+    const all = Array.from({ length: 40 }, (_, rotation) =>
+      buildSearchQueries(undefined, ["Video Media"], { rotation, limit: 2 }),
+    ).flat();
+    expect(all.some((query) => query.includes("Video Media (OTT)"))).toBe(true);
+    expect(
+      all.some((query) => query.includes("Video Media (Transmissão/broadcast)")),
+    ).toBe(true);
+    expect(all.some((query) => query.includes(" em Bahia "))).toBe(true);
+    expect(all.every((query) => query.includes("-telecom"))).toBe(true);
+  });
+
+  it("varia as buscas da pesquisa com critério sem perder o critério", () => {
+    const criteria = "empresas de e-commerce com até 1.000 funcionários";
+    const runs = Array.from({ length: 6 }, (_, rotation) =>
+      buildSearchQueries(criteria, verticalNames, { rotation }),
+    );
+    expect(runs[0]).toHaveLength(criteriaQueriesPerRun);
+    for (let index = 1; index < runs.length; index += 1)
+      expect(runs[index].filter((query) => runs[0].includes(query))).toEqual(
+        [],
+      );
+    for (const query of runs.flat()) expect(query.startsWith(criteria)).toBe(true);
+  });
+});
+
+describe("memória de 24 h das buscas", () => {
+  it("busca de novo quando a última rodada igual não trouxe empresa nova", () => {
+    expect(
+      shouldBypassSearchCache({ forceRefresh: false, previousFoundCount: 0 }),
+    ).toBe(true);
+  });
+  it("reaproveita a memória quando a rodada anterior rendeu empresas", () => {
+    expect(
+      shouldBypassSearchCache({ forceRefresh: false, previousFoundCount: 3 }),
+    ).toBe(false);
+    expect(
+      shouldBypassSearchCache({ forceRefresh: false, previousFoundCount: null }),
+    ).toBe(false);
+  });
+  it("respeita o pedido explícito de nova busca", () => {
+    expect(
+      shouldBypassSearchCache({ forceRefresh: true, previousFoundCount: 5 }),
+    ).toBe(true);
+  });
+});
+
+describe("empresas já conhecidas contam como repetidas", () => {
+  const inventory = [
+    { name: "Jamef Transportes", domain: "jamef.com.br", aliases: ["Jamef"] },
+    { name: "Escola Exemplo", domain: "", aliases: [] },
+    { name: "Loja Modelo", domain: "lojamodelo.com.br", aliases: [] },
+  ];
+  const source = (title: string, url: string) => ({
+    title,
+    url,
+    content: title,
+  });
+
+  it("acha conhecidas pelo site, pelo LinkedIn e por diretório", () => {
+    const found = findKnownCompaniesInSources(
+      [
+        source("Jamef | Sobre", "https://www.jamef.com.br/sobre"),
+        source("Jamef | Contato", "https://jamef.com.br/contato"),
+        source(
+          "Escola Exemplo | LinkedIn",
+          "https://br.linkedin.com/company/escola-exemplo",
+        ),
+        source("Nova Empresa", "https://novaempresa.com.br"),
+      ],
+      inventory,
+    );
+    expect([...found].sort()).toEqual(["jamef.com.br", "nome:escola exemplo"]);
+  });
+
+  it("não conta portal de notícias ou de vagas como empresa conhecida", () => {
+    expect(
+      findKnownCompaniesInSources(
+        [source("Jamef expande", "https://g1.globo.com/economia/jamef")],
+        [...inventory, { name: "Globo", domain: "globo.com", aliases: [] }],
+      ).size,
+    ).toBe(0);
+  });
+
+  it("soma conhecidas das fontes e da análise sem contar duas vezes", () => {
+    expect(
+      countRepeatedCompanies({
+        results: [source("Jamef", "https://www.jamef.com.br")],
+        candidates: [
+          { name: "Jamef", domain: "jamef.com.br" },
+          { name: "Loja Modelo", domain: "lojamodelo.com.br" },
+          { name: "Nova Empresa", domain: "novaempresa.com.br" },
+        ],
+        inventory,
+        persistedDuplicates: 1,
+      }),
+    ).toBe(2);
+  });
+
+  it("nunca conta menos que as repetidas vistas ao salvar", () => {
+    expect(
+      countRepeatedCompanies({
+        results: [],
+        candidates: [],
+        inventory,
+        persistedDuplicates: 3,
+      }),
+    ).toBe(3);
   });
 });
