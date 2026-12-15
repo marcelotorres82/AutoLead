@@ -38,9 +38,7 @@ test("login, proteção de rota e alerta Google OAuth", async ({ browser }) => {
   await expect(unauthPage).toHaveURL(/\/login/);
   await unauthPage.goto("/login?error=google_unauthorized");
   await expect(
-    unauthPage.getByText(
-      /não está autorizada a acessar o AutoLead/,
-    ),
+    unauthPage.getByText(/não está autorizada a acessar o AutoLead/),
   ).toBeVisible();
   await unauthContext.close();
 });
@@ -99,9 +97,9 @@ test("pesquisa e revisão de leads sem consumir integrações", async ({
   await expect(candidate.getByText("Pendente de validação")).toBeVisible();
   await candidate.getByRole("button", { name: "Aprovar" }).click();
   await expect(candidate.getByText("Aprovado")).toBeVisible();
-  await expect(
-    page.getByText(/Use créditos somente depois de validar a pessoa/),
-  ).toBeVisible();
+  // O painel de créditos Lusha foi removido de propósito (b91de66):
+  // a ferramenta não gera custo nem consome créditos.
+  await expect(page.getByText(/créditos restantes/i)).toHaveCount(0);
 });
 test("exportação autenticada", async ({ request, page }) => {
   const cookies = await page.context().cookies();

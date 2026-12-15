@@ -46,6 +46,10 @@ function main() {
       icp: item.purchaseFitScore,
       evidencias: item.scores.evidenceCount,
       status: item.qualificationStatus,
+      waap: item.productFit.products.WAAP.status,
+      api: item.productFit.products["API Security"].status,
+      guardicore: item.productFit.products.Guardicore.status,
+      workforce: item.productFit.products["Workforce Protector"].status,
     })),
   );
   for (const item of results.filter((result) => !result.eligible)) {
