@@ -235,14 +235,20 @@ test("filtro de fit por produto: sem evidência nada é confirmado, pendente apa
 
   await filter.selectOption("Guardicore:PENDING_QUALIFICATION");
   await expect(
-    page.getByRole("table").getByText(/Aurora Mercado Digital/),
+    main.getByRole("table").getByText(/Aurora Mercado Digital/),
   ).toBeVisible();
   await expect(page).toHaveURL(/productFit=Guardicore%3APENDING_QUALIFICATION/);
 
   // Valor inválido na URL é ignorado (não filtra nada).
   await page.goto("/companies?productFit=Firewall:CONFIRMED");
+  // A sincronização pós-hidratação remove o parâmetro inválido da URL.
+  await expect(page).not.toHaveURL(/productFit=/);
   await expect(filter).toHaveValue("all");
   await expect(
-    page.getByRole("table").getByText(/Aurora Mercado Digital/),
+    main.getByRole("table").getByText(/Aurora Mercado Digital/),
   ).toBeVisible();
+
+  // INSUFFICIENT é uma opção visível (filtro ativo nunca fica oculto).
+  await page.goto("/companies?productFit=WAAP:INSUFFICIENT");
+  await expect(filter).toHaveValue("WAAP:INSUFFICIENT");
 });

@@ -487,6 +487,9 @@ export function CompanyTable() {
               <option value={`${product}:PENDING_QUALIFICATION`}>
                 {product}: pendente de qualificação
               </option>
+              <option value={`${product}:INSUFFICIENT`}>
+                {product}: insuficiente
+              </option>
             </optgroup>
           ))}
         </select>

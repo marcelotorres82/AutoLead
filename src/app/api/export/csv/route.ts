@@ -9,7 +9,6 @@ import {
   parseProductFitFilter,
   productFitStatuses,
 } from "@/lib/company-product-fit";
-import type { Company } from "@/lib/domain";
 import type { ProductFitStatus } from "@/lib/product-fit";
 
 const fitLabel: Record<ProductFitStatus, string> = {
@@ -18,8 +17,7 @@ const fitLabel: Record<ProductFitStatus, string> = {
   INSUFFICIENT: "Insuficiente",
 };
 
-function fitColumns(company: Company) {
-  const fit = productFitStatuses(company);
+function fitColumns(fit: ReturnType<typeof productFitStatuses>) {
   return {
     fit_waap: fitLabel[fit.WAAP],
     fit_api_security: fitLabel[fit["API Security"]],
@@ -43,8 +41,10 @@ export async function GET(request: Request) {
   const status = url.searchParams.get("status")?.trim() ?? "";
   const state = url.searchParams.get("state")?.trim() ?? "";
   const minIcp = Number(url.searchParams.get("minIcp") ?? "0") || 0;
-  const minOpportunity = Number(url.searchParams.get("minOpportunity") ?? "0") || 0;
-  const minConfidence = Number(url.searchParams.get("minConfidence") ?? "0") || 0;
+  const minOpportunity =
+    Number(url.searchParams.get("minOpportunity") ?? "0") || 0;
+  const minConfidence =
+    Number(url.searchParams.get("minConfidence") ?? "0") || 0;
   const productFit = parseProductFitFilter(url.searchParams.get("productFit"));
 
   let companyList = selectedIds.size
@@ -58,10 +58,12 @@ export async function GET(request: Request) {
       !c.domain.toLowerCase().includes(q)
     )
       return false;
-    if (vertical && vertical !== "Todas" && c.vertical !== vertical) return false;
+    if (vertical && vertical !== "Todas" && c.vertical !== vertical)
+      return false;
     if (subsegment && subsegment !== "Todas" && c.subsegment !== subsegment)
       return false;
-    if (solution && solution !== "Todas" && c.solution !== solution) return false;
+    if (solution && solution !== "Todas" && c.solution !== solution)
+      return false;
     if (status && status !== "Todos" && c.status !== status) return false;
     if (state && state !== "Todos" && c.state !== state) return false;
     if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
@@ -69,16 +71,21 @@ export async function GET(request: Request) {
       return false;
     if (minConfidence > 0 && (c.confidenceScore ?? 0) < minConfidence)
       return false;
-    if (
-      productFit &&
-      !matchesProductFitFilter(
-        productFitStatuses(c)[productFit.product],
-        productFit,
-      )
-    )
-      return false;
     return true;
   });
+
+  // Fit calculado uma vez por empresa (filtro e colunas usam o mesmo valor).
+  const fitById = new Map(
+    companyList.map((c) => [c.id, productFitStatuses(c)] as const),
+  );
+  if (productFit) {
+    companyList = companyList.filter((c) =>
+      matchesProductFitFilter(
+        fitById.get(c.id)![productFit.product],
+        productFit,
+      ),
+    );
+  }
 
   const csv = generateCsv(
     companyList.map((c) => ({
@@ -106,7 +113,7 @@ export async function GET(request: Request) {
       waap: c.waapScore,
       api_security: c.apiScore,
       guardicore: c.guardicoreScore,
-      ...fitColumns(c),
+      ...fitColumns(fitById.get(c.id)!),
       qualificacao: c.qualificationStatus ?? "NEEDS_RESEARCH",
       evidencias: (c.evidenceDetails ?? []).length,
       fontes: c.sources.map((source) => source.url).join(" | "),
