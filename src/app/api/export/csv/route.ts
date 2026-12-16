@@ -4,6 +4,30 @@ import { generateCsv } from "@/lib/csv";
 import { listCompanies } from "@/lib/company-repository";
 import { demoCompanies } from "@/lib/demo-data";
 import { demoMode } from "@/lib/env";
+import {
+  matchesProductFitFilter,
+  parseProductFitFilter,
+  productFitStatuses,
+} from "@/lib/company-product-fit";
+import type { Company } from "@/lib/domain";
+import type { ProductFitStatus } from "@/lib/product-fit";
+
+const fitLabel: Record<ProductFitStatus, string> = {
+  CONFIRMED: "Confirmado",
+  PENDING_QUALIFICATION: "Pendente",
+  INSUFFICIENT: "Insuficiente",
+};
+
+function fitColumns(company: Company) {
+  const fit = productFitStatuses(company);
+  return {
+    fit_waap: fitLabel[fit.WAAP],
+    fit_api_security: fitLabel[fit["API Security"]],
+    fit_guardicore: fitLabel[fit.Guardicore],
+    fit_workforce_protector: fitLabel[fit["Workforce Protector"]],
+  };
+}
+
 export async function GET(request: Request) {
   if (!(await getSession()))
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
@@ -21,6 +45,7 @@ export async function GET(request: Request) {
   const minIcp = Number(url.searchParams.get("minIcp") ?? "0") || 0;
   const minOpportunity = Number(url.searchParams.get("minOpportunity") ?? "0") || 0;
   const minConfidence = Number(url.searchParams.get("minConfidence") ?? "0") || 0;
+  const productFit = parseProductFitFilter(url.searchParams.get("productFit"));
 
   let companyList = selectedIds.size
     ? allCompanies.filter((company) => selectedIds.has(company.id))
@@ -43,6 +68,14 @@ export async function GET(request: Request) {
     if (minOpportunity > 0 && (c.opportunityScore ?? c.score) < minOpportunity)
       return false;
     if (minConfidence > 0 && (c.confidenceScore ?? 0) < minConfidence)
+      return false;
+    if (
+      productFit &&
+      !matchesProductFitFilter(
+        productFitStatuses(c)[productFit.product],
+        productFit,
+      )
+    )
       return false;
     return true;
   });
@@ -73,6 +106,7 @@ export async function GET(request: Request) {
       waap: c.waapScore,
       api_security: c.apiScore,
       guardicore: c.guardicoreScore,
+      ...fitColumns(c),
       qualificacao: c.qualificationStatus ?? "NEEDS_RESEARCH",
       evidencias: (c.evidenceDetails ?? []).length,
       fontes: c.sources.map((source) => source.url).join(" | "),

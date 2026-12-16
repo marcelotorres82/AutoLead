@@ -132,11 +132,17 @@ test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem ov
   ).toBeVisible();
 
   await page.goto("/agents");
-  await expect(page.getByRole("heading", { name: /Agentes/ })).toBeVisible();
   await expect(
-    page.getByText(
-      /Agenda diária preparada; execução automática depende do ambiente/,
-    ),
+    page.getByRole("main").getByRole("heading", { name: /Agentes/ }),
+  ).toBeVisible();
+  // Escopo em <main>: no streaming do dev o conteúdo aparece por um instante
+  // também numa cópia oculta fora de <main>, o que violava o modo estrito.
+  await expect(
+    page
+      .getByRole("main")
+      .getByText(
+        /Agenda diária preparada; execução automática depende do ambiente/,
+      ),
   ).toBeVisible();
   await expect(page.getByText("ATLAS", { exact: true }).first()).toBeVisible();
   await expect(
@@ -157,13 +163,20 @@ test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem ov
   ).toBeHidden();
 
   await page.goto("/companies/demo-aurora");
-  await expect(page.getByText("ICP (Purchase Fit)")).toBeVisible();
-  await expect(page.getByText("Feedback humano (precisão)")).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("ICP (Purchase Fit)"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("Feedback humano (precisão)"),
+  ).toBeVisible();
   // Fit por produto: sem servidores comprovados nos dados de demonstração,
   // Guardicore fica pendente (dado ausente não vira zero nem confirmação).
-  await expect(page.getByText("Fit por produto Akamai")).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("Fit por produto Akamai"),
+  ).toBeVisible();
   await expect(
     page
+      .getByRole("main")
       .getByRole("region", { name: "Fit Guardicore" })
       .getByText("Pendente de qualificação"),
   ).toBeVisible();
@@ -206,4 +219,30 @@ test("Atlas Command Center: tema dark padrão, novas rotas, filtros ICP e sem ov
       fullPage: true,
     });
   }
+});
+
+test("filtro de fit por produto: sem evidência nada é confirmado, pendente aparece", async ({
+  page,
+}) => {
+  // Demonstração não tem fatos verificados de produto: tudo fica pendente.
+  await page.goto("/companies?productFit=Guardicore:CONFIRMED");
+  const main = page.getByRole("main");
+  const filter = main.getByLabel("Filtrar fit por produto Akamai");
+  await expect(filter).toHaveValue("Guardicore:CONFIRMED");
+  await expect(
+    main.getByText("Nenhuma empresa corresponde aos filtros."),
+  ).toBeVisible();
+
+  await filter.selectOption("Guardicore:PENDING_QUALIFICATION");
+  await expect(
+    page.getByRole("table").getByText(/Aurora Mercado Digital/),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/productFit=Guardicore%3APENDING_QUALIFICATION/);
+
+  // Valor inválido na URL é ignorado (não filtra nada).
+  await page.goto("/companies?productFit=Firewall:CONFIRMED");
+  await expect(filter).toHaveValue("all");
+  await expect(
+    page.getByRole("table").getByText(/Aurora Mercado Digital/),
+  ).toBeVisible();
 });
