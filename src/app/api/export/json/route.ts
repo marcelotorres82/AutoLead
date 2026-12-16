@@ -57,6 +57,7 @@ export async function GET(request: Request) {
       return false;
     return true;
   });
+  const exportedIds = new Set(companyList.map((company) => company.id));
   return NextResponse.json(
     {
       schemaVersion: "2.0",
@@ -90,9 +91,10 @@ export async function GET(request: Request) {
           ...signal,
         })),
       ),
-      personas: selectedIds.size
-        ? personas.filter((persona) => selectedIds.has(persona.companyId))
-        : personas,
+      // Só personas das empresas exportadas (seleção e filtros aplicados).
+      personas: personas.filter((persona) =>
+        exportedIds.has(persona.companyId),
+      ),
       history,
     },
     {
