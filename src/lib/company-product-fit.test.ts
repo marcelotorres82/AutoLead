@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { Company } from "@/lib/domain";
 import {
   companyEvidenceRecords,
+  matchesProductFitFilter,
+  parseProductFitFilter,
   productFitForCompany,
+  productFitStatuses,
+  serializeProductFitFilter,
 } from "@/lib/company-product-fit";
 
 type Detail = NonNullable<Company["evidenceDetails"]>[number];
@@ -139,5 +143,92 @@ describe("productFitForCompany", () => {
     expect(report.products["Workforce Protector"].status).toBe(
       "PENDING_QUALIFICATION",
     );
+  });
+});
+
+describe("filtro por fit de produto", () => {
+  it("aceita só produto e status conhecidos", () => {
+    expect(parseProductFitFilter("Guardicore:CONFIRMED")).toEqual({
+      product: "Guardicore",
+      status: "CONFIRMED",
+    });
+    expect(parseProductFitFilter("Workforce Protector:OPEN")).toEqual({
+      product: "Workforce Protector",
+      status: "OPEN",
+    });
+    expect(
+      parseProductFitFilter("API Security:PENDING_QUALIFICATION")?.status,
+    ).toBe("PENDING_QUALIFICATION");
+    for (const raw of [
+      null,
+      "",
+      "Guardicore",
+      ":CONFIRMED",
+      "Firewall:CONFIRMED",
+      "WAAP:confirmed",
+      "WAAP:YES",
+    ]) {
+      expect(parseProductFitFilter(raw)).toBeNull();
+    }
+  });
+
+  it("serializa e lê de volta o mesmo filtro", () => {
+    const filter = { product: "API Security", status: "OPEN" } as const;
+    expect(parseProductFitFilter(serializeProductFitFilter(filter))).toEqual(
+      filter,
+    );
+  });
+
+  it("OPEN aceita confirmado e pendente, nunca insuficiente", () => {
+    const open = { product: "WAAP", status: "OPEN" } as const;
+    expect(matchesProductFitFilter("CONFIRMED", open)).toBe(true);
+    expect(matchesProductFitFilter("PENDING_QUALIFICATION", open)).toBe(true);
+    expect(matchesProductFitFilter("INSUFFICIENT", open)).toBe(false);
+    const confirmed = { product: "WAAP", status: "CONFIRMED" } as const;
+    expect(matchesProductFitFilter("PENDING_QUALIFICATION", confirmed)).toBe(
+      false,
+    );
+  });
+
+  it("fronteira Guardicore 49/50 no filtro de confirmados", () => {
+    const filter = { product: "Guardicore", status: "CONFIRMED" } as const;
+    const base = { purchaseFitScore: 70, hasFinancialEvidence: true };
+    const with49 = productFitStatuses({
+      ...base,
+      evidenceDetails: [
+        detail(
+          "A empresa opera 49 servidores virtuais em data center próprio.",
+        ),
+      ],
+    });
+    const with50 = productFitStatuses({
+      ...base,
+      evidenceDetails: [SERVERS_50],
+    });
+    expect(matchesProductFitFilter(with49.Guardicore, filter)).toBe(false);
+    expect(matchesProductFitFilter(with50.Guardicore, filter)).toBe(true);
+  });
+
+  it("ICP abaixo de 50 nunca passa no filtro de confirmados", () => {
+    const statuses = productFitStatuses({
+      purchaseFitScore: 49,
+      hasFinancialEvidence: true,
+      evidenceDetails: [SERVERS_50],
+    });
+    expect(statuses.Guardicore).not.toBe("CONFIRMED");
+  });
+
+  it("sem evidências: pendente em todos os produtos (filtro OPEN inclui)", () => {
+    const statuses = productFitStatuses({
+      purchaseFitScore: undefined,
+      hasFinancialEvidence: undefined,
+      evidenceDetails: [],
+    });
+    expect(Object.values(statuses)).toEqual([
+      "PENDING_QUALIFICATION",
+      "PENDING_QUALIFICATION",
+      "PENDING_QUALIFICATION",
+      "PENDING_QUALIFICATION",
+    ]);
   });
 });

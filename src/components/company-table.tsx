@@ -31,6 +31,12 @@ import {
   type Vertical,
 } from "@/lib/domain";
 import { scoreLabel } from "@/lib/evidence-intelligence";
+import {
+  matchesProductFitFilter,
+  parseProductFitFilter,
+  productFitStatuses,
+} from "@/lib/company-product-fit";
+import { akamaiProducts } from "@/lib/product-fit";
 import { safeExternalHref } from "@/lib/utils";
 
 type SavedPreset = {
@@ -47,6 +53,7 @@ type SavedPreset = {
     minOpp: number;
     minConf: number;
     sortBy: string;
+    productFit?: string;
   };
 };
 
@@ -71,10 +78,13 @@ export function CompanyTable() {
   const [status, setStatus] = useState("Todos");
   const [stateFilter, setStateFilter] = useState("Todos");
   const [qualification, setQualification] = useState("all"); // all | READY | REVIEW
+  const [productFit, setProductFit] = useState("all"); // all | Produto:STATUS
   const [minIcp, setMinIcp] = useState(0);
   const [minOpp, setMinOpp] = useState(0);
   const [minConf, setMinConf] = useState(0);
-  const [sortBy, setSortBy] = useState<"icp" | "opportunity" | "confidence" | "date" | "name">("icp");
+  const [sortBy, setSortBy] = useState<
+    "icp" | "opportunity" | "confidence" | "date" | "name"
+  >("icp");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [leadSearchPending, setLeadSearchPending] = useState(false);
@@ -91,6 +101,7 @@ export function CompanyTable() {
     const stParam = params.get("status");
     const ufParam = params.get("state");
     const qualParam = params.get("qualification");
+    const fitParam = parseProductFitFilter(params.get("productFit"));
     const icpParam = Number(params.get("minIcp") ?? "0");
     const oppParam = Number(params.get("minOpportunity") ?? "0");
     const confParam = Number(params.get("minConfidence") ?? "0");
@@ -103,6 +114,7 @@ export function CompanyTable() {
       if (stParam) setStatus(stParam);
       if (ufParam) setStateFilter(ufParam);
       if (qualParam) setQualification(qualParam);
+      if (fitParam) setProductFit(`${fitParam.product}:${fitParam.status}`);
       if (Number.isFinite(icpParam) && icpParam > 0) setMinIcp(icpParam);
       if (Number.isFinite(oppParam) && oppParam > 0) setMinOpp(oppParam);
       if (Number.isFinite(confParam) && confParam > 0) setMinConf(confParam);
@@ -132,11 +144,14 @@ export function CompanyTable() {
     if (status !== "Todos") params.set("status", status);
     if (stateFilter !== "Todos") params.set("state", stateFilter);
     if (qualification !== "all") params.set("qualification", qualification);
+    if (productFit !== "all") params.set("productFit", productFit);
     if (minIcp > 0) params.set("minIcp", String(minIcp));
     if (minOpp > 0) params.set("minOpportunity", String(minOpp));
     if (minConf > 0) params.set("minConfidence", String(minConf));
     const qs = params.toString();
-    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    const nextUrl = qs
+      ? `${window.location.pathname}?${qs}`
+      : window.location.pathname;
     window.history.replaceState(null, "", nextUrl);
   }, [
     hydratedUrl,
@@ -147,10 +162,24 @@ export function CompanyTable() {
     status,
     stateFilter,
     qualification,
+    productFit,
     minIcp,
     minOpp,
     minConf,
   ]);
+
+  const activeProductFit = useMemo(
+    () => parseProductFitFilter(productFit),
+    [productFit],
+  );
+  // Fit por produto calculado das evidências gravadas (mesma regra do painel
+  // da empresa). Só é calculado quando o filtro está ativo.
+  const fitStatusByCompany = useMemo(() => {
+    if (!activeProductFit) return null;
+    return new Map(
+      companies.map((c) => [c.id, productFitStatuses(c)] as const),
+    );
+  }, [companies, activeProductFit]);
 
   const availableSubsegments = useMemo(() => {
     if (vertical !== "Todas" && vertical in verticalTaxonomy) {
@@ -189,6 +218,11 @@ export function CompanyTable() {
       if (stateFilter !== "Todos" && c.state !== stateFilter) return false;
       if (qualification === "READY" && !isCompanyEligible(c)) return false;
       if (qualification === "REVIEW" && isCompanyEligible(c)) return false;
+      if (activeProductFit && fitStatusByCompany) {
+        const fit = fitStatusByCompany.get(c.id)?.[activeProductFit.product];
+        if (!fit || !matchesProductFitFilter(fit, activeProductFit))
+          return false;
+      }
       if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
       if (minOpp > 0 && (c.opportunityScore ?? c.score) < minOpp) return false;
       if (minConf > 0 && (c.confidenceScore ?? 0) < minConf) return false;
@@ -200,7 +234,9 @@ export function CompanyTable() {
         return (b.purchaseFitScore ?? -1) - (a.purchaseFitScore ?? -1);
       }
       if (sortBy === "opportunity") {
-        return (b.opportunityScore ?? b.score) - (a.opportunityScore ?? a.score);
+        return (
+          (b.opportunityScore ?? b.score) - (a.opportunityScore ?? a.score)
+        );
       }
       if (sortBy === "confidence") {
         return (b.confidenceScore ?? 0) - (a.confidenceScore ?? 0);
@@ -219,6 +255,8 @@ export function CompanyTable() {
     status,
     stateFilter,
     qualification,
+    activeProductFit,
+    fitStatusByCompany,
     minIcp,
     minOpp,
     minConf,
@@ -255,6 +293,7 @@ export function CompanyTable() {
       if (solution !== "Todas") params.set("solution", solution);
       if (status !== "Todos") params.set("status", status);
       if (stateFilter !== "Todos") params.set("state", stateFilter);
+      if (productFit !== "all") params.set("productFit", productFit);
       if (minIcp > 0) params.set("minIcp", String(minIcp));
       if (minOpp > 0) params.set("minOpportunity", String(minOpp));
       if (minConf > 0) params.set("minConfidence", String(minConf));
@@ -268,6 +307,7 @@ export function CompanyTable() {
     solution,
     status,
     stateFilter,
+    productFit,
     minIcp,
     minOpp,
     minConf,
@@ -292,6 +332,7 @@ export function CompanyTable() {
     setStatus("Todos");
     setStateFilter("Todos");
     setQualification("all");
+    setProductFit("all");
     setMinIcp(0);
     setMinOpp(0);
     setMinConf(0);
@@ -317,6 +358,7 @@ export function CompanyTable() {
           minOpp,
           minConf,
           sortBy,
+          productFit,
         },
       },
       ...presets.filter((p) => p.name !== name.trim()),
@@ -392,7 +434,7 @@ export function CompanyTable() {
         </select>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
         <select
           aria-label="Filtrar status"
           className={selectClass}
@@ -420,7 +462,36 @@ export function CompanyTable() {
         >
           <option value="all">Todas (elegíveis + revisão)</option>
           <option value="READY">Somente elegíveis (ICP ≥ 50 + gate)</option>
-          <option value="REVIEW">Fila de revisão (&lt; 50 ou s/ evid. fin.)</option>
+          <option value="REVIEW">
+            Fila de revisão (&lt; 50 ou s/ evid. fin.)
+          </option>
+        </select>
+        <select
+          aria-label="Filtrar fit por produto Akamai"
+          className={selectClass}
+          value={productFit}
+          onChange={(e) => {
+            setProductFit(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="all">Fit por produto: todos</option>
+          {akamaiProducts.map((product) => (
+            <optgroup key={product} label={product}>
+              <option value={`${product}:CONFIRMED`}>
+                {product}: confirmado
+              </option>
+              <option value={`${product}:OPEN`}>
+                {product}: confirmado ou pendente
+              </option>
+              <option value={`${product}:PENDING_QUALIFICATION`}>
+                {product}: pendente de qualificação
+              </option>
+              <option value={`${product}:INSUFFICIENT`}>
+                {product}: insuficiente
+              </option>
+            </optgroup>
+          ))}
         </select>
         <select
           aria-label="Filtrar estado"
@@ -505,6 +576,10 @@ export function CompanyTable() {
                 setStatus(preset.filters.status);
                 setStateFilter(preset.filters.state);
                 setQualification(preset.filters.qualification);
+                {
+                  const fit = parseProductFitFilter(preset.filters.productFit);
+                  setProductFit(fit ? `${fit.product}:${fit.status}` : "all");
+                }
                 setMinIcp(preset.filters.minIcp);
                 setMinOpp(preset.filters.minOpp);
                 setMinConf(preset.filters.minConf);
@@ -617,7 +692,9 @@ export function CompanyTable() {
                     </p>
                   </div>
                   <label className="flex min-h-11 min-w-11 items-center justify-center">
-                    <span className="sr-only">Selecionar no cartão {c.name}</span>
+                    <span className="sr-only">
+                      Selecionar no cartão {c.name}
+                    </span>
                     <input
                       type="checkbox"
                       checked={selected.has(c.id)}

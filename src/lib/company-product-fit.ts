@@ -4,7 +4,13 @@ import {
   type EvidenceType,
 } from "@/lib/evidence-intelligence";
 import type { Company } from "@/lib/domain";
-import { evaluateProductFit, type ProductFitReport } from "@/lib/product-fit";
+import {
+  akamaiProducts,
+  evaluateProductFit,
+  type AkamaiProduct,
+  type ProductFitReport,
+  type ProductFitStatus,
+} from "@/lib/product-fit";
 
 const knownTypes = new Set<string>(evidenceTypes);
 
@@ -72,4 +78,60 @@ export function productFitForCompany(
     };
   }
   return { ...report, products };
+}
+
+/**
+ * Filtro da lista de empresas por fit de produto. Formato da URL:
+ * `Produto:STATUS` (ex.: `Guardicore:CONFIRMED`). `OPEN` aceita confirmado
+ * ou pendente de qualificação (exclui só o insuficiente).
+ */
+export type ProductFitFilterStatus = ProductFitStatus | "OPEN";
+export type ProductFitFilter = {
+  product: AkamaiProduct;
+  status: ProductFitFilterStatus;
+};
+
+const filterStatuses = new Set<string>([
+  "CONFIRMED",
+  "PENDING_QUALIFICATION",
+  "INSUFFICIENT",
+  "OPEN",
+]);
+
+export function parseProductFitFilter(
+  raw: string | null | undefined,
+): ProductFitFilter | null {
+  if (!raw) return null;
+  const separator = raw.lastIndexOf(":");
+  if (separator <= 0) return null;
+  const product = raw.slice(0, separator);
+  const status = raw.slice(separator + 1);
+  if (!(akamaiProducts as readonly string[]).includes(product)) return null;
+  if (!filterStatuses.has(status)) return null;
+  return {
+    product: product as AkamaiProduct,
+    status: status as ProductFitFilterStatus,
+  };
+}
+
+export function serializeProductFitFilter(filter: ProductFitFilter): string {
+  return `${filter.product}:${filter.status}`;
+}
+
+export function matchesProductFitFilter(
+  status: ProductFitStatus,
+  filter: ProductFitFilter,
+): boolean {
+  if (filter.status === "OPEN") return status !== "INSUFFICIENT";
+  return status === filter.status;
+}
+
+/** Status de cada produto, para colunas de exportação (sem números inventados). */
+export function productFitStatuses(
+  company: Parameters<typeof productFitForCompany>[0],
+): Record<AkamaiProduct, ProductFitStatus> {
+  const report = productFitForCompany(company);
+  return Object.fromEntries(
+    akamaiProducts.map((product) => [product, report.products[product].status]),
+  ) as Record<AkamaiProduct, ProductFitStatus>;
 }

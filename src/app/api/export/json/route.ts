@@ -3,6 +3,11 @@ import { getSession } from "@/lib/auth";
 import { listCompanies } from "@/lib/company-repository";
 import { demoCompanies } from "@/lib/demo-data";
 import { demoMode } from "@/lib/env";
+import {
+  matchesProductFitFilter,
+  parseProductFitFilter,
+  productFitForCompany,
+} from "@/lib/company-product-fit";
 import { listPersonas } from "@/lib/operations-repository";
 import { listResearchRuns } from "@/lib/research-run-repository";
 export async function GET(request: Request) {
@@ -24,6 +29,7 @@ export async function GET(request: Request) {
   const solution = url.searchParams.get("solution")?.trim() ?? "";
   const status = url.searchParams.get("status")?.trim() ?? "";
   const minIcp = Number(url.searchParams.get("minIcp") ?? "0") || 0;
+  const productFit = parseProductFitFilter(url.searchParams.get("productFit"));
 
   let companyList = selectedIds.size
     ? allCompanies.filter((company) => selectedIds.has(company.id))
@@ -35,12 +41,23 @@ export async function GET(request: Request) {
       !c.domain.toLowerCase().includes(q)
     )
       return false;
-    if (vertical && vertical !== "Todas" && c.vertical !== vertical) return false;
-    if (solution && solution !== "Todas" && c.solution !== solution) return false;
+    if (vertical && vertical !== "Todas" && c.vertical !== vertical)
+      return false;
+    if (solution && solution !== "Todas" && c.solution !== solution)
+      return false;
     if (status && status !== "Todos" && c.status !== status) return false;
     if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
+    if (
+      productFit &&
+      !matchesProductFitFilter(
+        productFitForCompany(c).products[productFit.product].status,
+        productFit,
+      )
+    )
+      return false;
     return true;
   });
+  const exportedIds = new Set(companyList.map((company) => company.id));
   return NextResponse.json(
     {
       schemaVersion: "2.0",
@@ -74,9 +91,10 @@ export async function GET(request: Request) {
           ...signal,
         })),
       ),
-      personas: selectedIds.size
-        ? personas.filter((persona) => selectedIds.has(persona.companyId))
-        : personas,
+      // Só personas das empresas exportadas (seleção e filtros aplicados).
+      personas: personas.filter((persona) =>
+        exportedIds.has(persona.companyId),
+      ),
       history,
     },
     {
