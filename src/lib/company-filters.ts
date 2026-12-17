@@ -115,6 +115,39 @@ export function companyFiltersToSearchParams(
   return params;
 }
 
+export const companySorts = [
+  "icp",
+  "opportunity",
+  "confidence",
+  "date",
+  "name",
+] as const;
+export type CompanySort = (typeof companySorts)[number];
+
+/** Ordenação padrão da tela; valor ausente ou inválido cai nela. */
+export function parseCompanySort(raw: string | null | undefined): CompanySort {
+  return (companySorts as readonly string[]).includes(raw ?? "")
+    ? (raw as CompanySort)
+    : "icp";
+}
+
+/** Mesma ordenação da tela (cópia; não altera a lista recebida). */
+export function sortCompanies<T extends Company>(
+  companies: readonly T[],
+  sortBy: CompanySort,
+): T[] {
+  return companies.slice().sort((a, b) => {
+    if (sortBy === "icp")
+      return (b.purchaseFitScore ?? -1) - (a.purchaseFitScore ?? -1);
+    if (sortBy === "opportunity")
+      return (b.opportunityScore ?? b.score) - (a.opportunityScore ?? a.score);
+    if (sortBy === "confidence")
+      return (b.confidenceScore ?? 0) - (a.confidenceScore ?? 0);
+    if (sortBy === "date") return b.discoveredAt.localeCompare(a.discoveredAt);
+    return a.name.localeCompare(b.name);
+  });
+}
+
 type FitLookup = (company: Company) => Record<AkamaiProduct, ProductFitStatus>;
 
 export function matchesCompanyFilters(
@@ -174,7 +207,7 @@ export function filterCompanies<T extends Company>(
 }
 
 /**
- * Empresas a exportar: os mesmos filtros da tela. Com `ids` (até 100), os
+ * Empresas a exportar: os mesmos filtros e a mesma ordenação (`sort`) da tela. Com `ids` (até 100), os
  * filtros recebidos também se aplicam à seleção, como nas rotas anteriores
  * (a tela envia só `ids` quando há seleção).
  */
@@ -189,5 +222,8 @@ export function companiesForExport<T extends Company>(
   const scope = selectedIds.size
     ? companies.filter((company) => selectedIds.has(company.id))
     : companies;
-  return filterCompanies(scope, parseCompanyFilters(params), fitOf);
+  return sortCompanies(
+    filterCompanies(scope, parseCompanyFilters(params), fitOf),
+    parseCompanySort(params.get("sort")),
+  );
 }

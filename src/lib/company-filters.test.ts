@@ -218,9 +218,11 @@ describe("filterCompanies", () => {
       b: "PENDING_QUALIFICATION",
       c: "INSUFFICIENT",
     };
+    // Só Guardicore varia; os demais produtos ficam INSUFFICIENT. Se o
+    // filtro lesse outro produto, o resultado mudaria.
     const fitOf = (c: Company) => {
       calls.push(c.id);
-      return fit(statusById[c.id]);
+      return { ...fit("INSUFFICIENT"), Guardicore: statusById[c.id] };
     };
     const list = ["a", "b", "c"].map((id) => company(id));
     expect(
@@ -230,6 +232,13 @@ describe("filterCompanies", () => {
         fitOf,
       ).map((c) => c.id),
     ).toEqual(["a", "b"]);
+    expect(
+      filterCompanies(
+        list,
+        filters({ productFit: { product: "WAAP", status: "OPEN" } }),
+        fitOf,
+      ),
+    ).toEqual([]);
     calls.length = 0;
     filterCompanies(list, filters(), fitOf);
     expect(calls).toEqual([]);
@@ -238,7 +247,7 @@ describe("filterCompanies", () => {
       list,
       filters({
         query: "Empresa a",
-        productFit: { product: "WAAP", status: "CONFIRMED" },
+        productFit: { product: "Guardicore", status: "CONFIRMED" },
       }),
       fitOf,
     );
@@ -267,6 +276,20 @@ describe("companiesForExport", () => {
     expect(
       companiesForExport(list, new URLSearchParams("ids=b&minIcp=50")),
     ).toEqual([]);
+  });
+
+  it("ordena como a tela: ICP por padrão, ou pelo parâmetro sort", () => {
+    const scored = [
+      company("x", { name: "B", purchaseFitScore: 60, confidenceScore: 90 }),
+      company("y", { name: "A", purchaseFitScore: null, confidenceScore: 10 }),
+      company("z", { name: "C", purchaseFitScore: 80, confidenceScore: 50 }),
+    ];
+    const ids = (q: string) =>
+      companiesForExport(scored, new URLSearchParams(q)).map((c) => c.id);
+    expect(ids("")).toEqual(["z", "x", "y"]);
+    expect(ids("sort=invalido")).toEqual(["z", "x", "y"]);
+    expect(ids("sort=name")).toEqual(["y", "x", "z"]);
+    expect(ids("sort=confidence")).toEqual(["x", "z", "y"]);
   });
 
   it("seleção limitada a 100 ids", () => {

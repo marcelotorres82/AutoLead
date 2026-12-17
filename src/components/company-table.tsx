@@ -36,10 +36,14 @@ import {
 } from "@/lib/company-product-fit";
 import {
   companyFiltersToSearchParams,
+  defaultCompanyFilters,
   filterCompanies,
   isCompanyEligible,
   parseCompanyFilters,
+  parseCompanySort,
+  sortCompanies,
   type CompanyFilters,
+  type CompanySort,
 } from "@/lib/company-filters";
 import { akamaiProducts } from "@/lib/product-fit";
 import { safeExternalHref } from "@/lib/utils";
@@ -77,9 +81,7 @@ export function CompanyTable() {
   const [minIcp, setMinIcp] = useState(0);
   const [minOpp, setMinOpp] = useState(0);
   const [minConf, setMinConf] = useState(0);
-  const [sortBy, setSortBy] = useState<
-    "icp" | "opportunity" | "confidence" | "date" | "name"
-  >("icp");
+  const [sortBy, setSortBy] = useState<CompanySort>("icp");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [leadSearchPending, setLeadSearchPending] = useState(false);
@@ -92,21 +94,26 @@ export function CompanyTable() {
       new URLSearchParams(window.location.search),
     );
 
+    const d = defaultCompanyFilters;
     const timer = window.setTimeout(() => {
-      setQuery(fromUrl.query);
-      setVertical(fromUrl.vertical);
-      setSubsegment(fromUrl.subsegment);
-      setSolution(fromUrl.solution);
-      setStatus(fromUrl.status);
-      setStateFilter(fromUrl.state);
-      setQualification(fromUrl.qualification);
+      // Só aplica o que veio na URL: não sobrescreve com o padrão uma edição
+      // feita antes deste timer.
+      if (fromUrl.query !== d.query) setQuery(fromUrl.query);
+      if (fromUrl.vertical !== d.vertical) setVertical(fromUrl.vertical);
+      if (fromUrl.subsegment !== d.subsegment)
+        setSubsegment(fromUrl.subsegment);
+      if (fromUrl.solution !== d.solution) setSolution(fromUrl.solution);
+      if (fromUrl.status !== d.status) setStatus(fromUrl.status);
+      if (fromUrl.state !== d.state) setStateFilter(fromUrl.state);
+      if (fromUrl.qualification !== d.qualification)
+        setQualification(fromUrl.qualification);
       if (fromUrl.productFit)
         setProductFit(
           `${fromUrl.productFit.product}:${fromUrl.productFit.status}`,
         );
-      setMinIcp(fromUrl.minIcp);
-      setMinOpp(fromUrl.minOpportunity);
-      setMinConf(fromUrl.minConfidence);
+      if (fromUrl.minIcp > 0) setMinIcp(fromUrl.minIcp);
+      if (fromUrl.minOpportunity > 0) setMinOpp(fromUrl.minOpportunity);
+      if (fromUrl.minConfidence > 0) setMinConf(fromUrl.minConfidence);
 
       try {
         const raw = localStorage.getItem(PRESETS_KEY);
@@ -193,23 +200,7 @@ export function CompanyTable() {
     // Fit calculado só para quem passou pelos filtros mais baratos.
     const list = filterCompanies(companies, currentFilters, productFitStatuses);
 
-    return list.slice().sort((a, b) => {
-      if (sortBy === "icp") {
-        return (b.purchaseFitScore ?? -1) - (a.purchaseFitScore ?? -1);
-      }
-      if (sortBy === "opportunity") {
-        return (
-          (b.opportunityScore ?? b.score) - (a.opportunityScore ?? a.score)
-        );
-      }
-      if (sortBy === "confidence") {
-        return (b.confidenceScore ?? 0) - (a.confidenceScore ?? 0);
-      }
-      if (sortBy === "date") {
-        return b.discoveredAt.localeCompare(a.discoveredAt);
-      }
-      return a.name.localeCompare(b.name);
-    });
+    return sortCompanies(list, sortBy);
   }, [companies, currentFilters, sortBy]);
 
   const pageSize = 25;
@@ -234,13 +225,13 @@ export function CompanyTable() {
   // Com seleção, exporta exatamente a seleção; sem seleção, os mesmos
   // filtros da tela (inclusive `qualification`).
   const exportQueryString = useMemo(() => {
-    if (selected.size) {
-      return new URLSearchParams({
-        ids: Array.from(selected).join(","),
-      }).toString();
-    }
-    return companyFiltersToSearchParams(currentFilters).toString();
-  }, [selected, currentFilters]);
+    const params = selected.size
+      ? new URLSearchParams({ ids: Array.from(selected).join(",") })
+      : companyFiltersToSearchParams(currentFilters);
+    // Mesma ordenação da tela no arquivo exportado.
+    if (sortBy !== "icp") params.set("sort", sortBy);
+    return params.toString();
+  }, [selected, currentFilters, sortBy]);
 
   const change = async (id: string, value: CompanyStatus) => {
     try {
@@ -442,7 +433,7 @@ export function CompanyTable() {
           aria-label="Ordenar por"
           className={selectClass}
           value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          onChange={(e) => setSortBy(parseCompanySort(e.target.value))}
         >
           <option value="icp">Ordenar: ICP (maior primeiro)</option>
           <option value="opportunity">Ordenar: Opportunity</option>
@@ -517,7 +508,7 @@ export function CompanyTable() {
                 setMinIcp(preset.filters.minIcp);
                 setMinOpp(preset.filters.minOpp);
                 setMinConf(preset.filters.minConf);
-                setSortBy(preset.filters.sortBy as typeof sortBy);
+                setSortBy(parseCompanySort(preset.filters.sortBy));
                 setPage(1);
               }}
             >
