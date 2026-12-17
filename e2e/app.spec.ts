@@ -275,4 +275,21 @@ test("exportação usa os mesmos filtros da tela, inclusive qualificação", asy
   const csv = await response.text();
   expect(csv).toContain("Fundação Verde Amanhã");
   expect(csv).not.toContain("Aurora Mercado Digital");
+
+  const jsonHref = await main
+    .getByRole("link", { name: "JSON" })
+    .getAttribute("href");
+  expect(jsonHref).toContain("qualification=REVIEW");
+  const json = await (
+    await request.get(jsonHref!, {
+      headers: {
+        cookie: cookies.map((c) => `${c.name}=${c.value}`).join("; "),
+      },
+    })
+  ).json();
+  // Mesmo número de empresas da tela.
+  await expect(table.locator("tbody tr")).toHaveCount(json.companies.length);
+  expect(json.companies.map((c: { name: string }) => c.name)).toEqual([
+    expect.stringContaining("Fundação Verde Amanhã"),
+  ]);
 });

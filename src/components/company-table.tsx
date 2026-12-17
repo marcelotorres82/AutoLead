@@ -169,14 +169,6 @@ export function CompanyTable() {
       : window.location.pathname;
     window.history.replaceState(null, "", nextUrl);
   }, [hydratedUrl, currentFilters]);
-  // Fit por produto calculado das evidências gravadas (mesma regra do painel
-  // da empresa). Só é calculado quando o filtro está ativo.
-  const fitStatusByCompany = useMemo(() => {
-    if (!activeProductFit) return null;
-    return new Map(
-      companies.map((c) => [c.id, productFitStatuses(c)] as const),
-    );
-  }, [companies, activeProductFit]);
 
   const availableSubsegments = useMemo(() => {
     if (vertical !== "Todas" && vertical in verticalTaxonomy) {
@@ -198,13 +190,8 @@ export function CompanyTable() {
   );
 
   const filtered = useMemo(() => {
-    const list = filterCompanies(
-      companies,
-      currentFilters,
-      fitStatusByCompany
-        ? (c) => fitStatusByCompany.get(c.id) ?? productFitStatuses(c)
-        : undefined,
-    );
+    // Fit calculado só para quem passou pelos filtros mais baratos.
+    const list = filterCompanies(companies, currentFilters, productFitStatuses);
 
     return list.slice().sort((a, b) => {
       if (sortBy === "icp") {
@@ -223,7 +210,7 @@ export function CompanyTable() {
       }
       return a.name.localeCompare(b.name);
     });
-  }, [companies, currentFilters, fitStatusByCompany, sortBy]);
+  }, [companies, currentFilters, sortBy]);
 
   const pageSize = 25;
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -517,7 +504,12 @@ export function CompanyTable() {
                 setSolution(preset.filters.solution);
                 setStatus(preset.filters.status);
                 setStateFilter(preset.filters.state);
-                setQualification(preset.filters.qualification);
+                setQualification(
+                  preset.filters.qualification === "READY" ||
+                    preset.filters.qualification === "REVIEW"
+                    ? preset.filters.qualification
+                    : "all",
+                );
                 {
                   const fit = parseProductFitFilter(preset.filters.productFit);
                   setProductFit(fit ? `${fit.product}:${fit.status}` : "all");

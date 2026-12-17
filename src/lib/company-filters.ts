@@ -174,8 +174,9 @@ export function filterCompanies<T extends Company>(
 }
 
 /**
- * Empresas a exportar. Com `ids`, exporta exatamente a seleção (até 100),
- * como antes; sem `ids`, aplica os mesmos filtros da tela.
+ * Empresas a exportar: os mesmos filtros da tela. Com `ids` (até 100), os
+ * filtros recebidos também se aplicam à seleção, como nas rotas anteriores
+ * (a tela envia só `ids` quando há seleção).
  */
 export function companiesForExport<T extends Company>(
   companies: readonly T[],
@@ -185,7 +186,8 @@ export function companiesForExport<T extends Company>(
   const selectedIds = new Set(
     params.get("ids")?.split(",").filter(Boolean).slice(0, 100) ?? [],
   );
-  if (selectedIds.size)
-    return companies.filter((company) => selectedIds.has(company.id));
-  return filterCompanies(companies, parseCompanyFilters(params), fitOf);
+  const scope = selectedIds.size
+    ? companies.filter((company) => selectedIds.has(company.id))
+    : companies;
+  return filterCompanies(scope, parseCompanyFilters(params), fitOf);
 }

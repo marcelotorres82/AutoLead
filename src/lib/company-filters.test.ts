@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Company } from "@/lib/domain";
 import { demoCompanies } from "@/lib/demo-data";
+import { verticalNames } from "@/lib/domain";
 import {
   companiesForExport,
   companyFiltersToSearchParams,
@@ -64,6 +65,9 @@ describe("isCompanyEligible (gates existentes preservados)", () => {
       isCompanyEligible({ ...eligible, hasFinancialEvidence: undefined }),
     ).toBe(false);
     expect(
+      isCompanyEligible({ ...eligible, hasFinancialEvidence: false }),
+    ).toBe(false);
+    expect(
       isCompanyEligible({ ...eligible, qualificationStatus: "NEEDS_RESEARCH" }),
     ).toBe(false);
   });
@@ -107,14 +111,19 @@ describe("parseCompanyFilters / companyFiltersToSearchParams", () => {
 describe("filterCompanies", () => {
   it("busca q olha nome, domínio e vertical (igual à tela)", () => {
     const list = [
-      company("a", { vertical: base.vertical }),
-      company("b", { name: "Outra", domain: "zzz.com.br" }),
+      company("a", { vertical: verticalNames[0] }),
+      company("b", {
+        name: "Outra",
+        domain: "zzz.com.br",
+        vertical: verticalNames[1],
+      }),
     ];
-    const byVertical = filterCompanies(
-      list,
-      filters({ query: base.vertical.slice(0, 5).toUpperCase() }),
-    );
-    expect(byVertical.map((c) => c.id)).toContain("a");
+    expect(
+      filterCompanies(
+        list,
+        filters({ query: verticalNames[0].toUpperCase() }),
+      ).map((c) => c.id),
+    ).toEqual(["a"]);
     expect(
       filterCompanies(list, filters({ query: "zzz" })).map((c) => c.id),
     ).toEqual(["b"]);
@@ -125,6 +134,12 @@ describe("filterCompanies", () => {
       company("icp50", eligible),
       company("icp49", { ...eligible, purchaseFitScore: 49 }),
       company("semIcp", { ...eligible, purchaseFitScore: null }),
+      company("semFinanceira", { ...eligible, hasFinancialEvidence: false }),
+      company("pesquisar", {
+        ...eligible,
+        purchaseFitScore: 80,
+        qualificationStatus: "NEEDS_RESEARCH",
+      }),
     ];
     expect(
       filterCompanies(list, filters({ qualification: "READY" })).map(
@@ -135,12 +150,13 @@ describe("filterCompanies", () => {
       filterCompanies(list, filters({ qualification: "REVIEW" })).map(
         (c) => c.id,
       ),
-    ).toEqual(["icp49", "semIcp"]);
+    ).toEqual(["icp49", "semIcp", "semFinanceira", "pesquisar"]);
   });
 
   it("minIcp: ICP ausente nunca passa como zero", () => {
     const list = [
       company("a", { purchaseFitScore: null }),
+      company("u", { purchaseFitScore: undefined }),
       company("b", { purchaseFitScore: 0 }),
       company("c", { purchaseFitScore: 50 }),
     ];
@@ -217,6 +233,16 @@ describe("filterCompanies", () => {
     calls.length = 0;
     filterCompanies(list, filters(), fitOf);
     expect(calls).toEqual([]);
+    // Fit só é calculado para quem passou pelos filtros mais baratos.
+    filterCompanies(
+      list,
+      filters({
+        query: "Empresa a",
+        productFit: { product: "WAAP", status: "CONFIRMED" },
+      }),
+      fitOf,
+    );
+    expect(calls).toEqual(["a"]);
   });
 });
 
@@ -233,9 +259,14 @@ describe("companiesForExport", () => {
     expect(companiesForExport(list, params).map((c) => c.id)).toEqual(["a"]);
   });
 
-  it("com ids, exporta exatamente a seleção (comportamento mantido)", () => {
-    const params = new URLSearchParams("ids=b&qualification=READY");
-    expect(companiesForExport(list, params).map((c) => c.id)).toEqual(["b"]);
+  it("com ids, exporta a seleção e ainda aplica filtros recebidos", () => {
+    expect(
+      companiesForExport(list, new URLSearchParams("ids=b")).map((c) => c.id),
+    ).toEqual(["b"]);
+    // Como nas rotas anteriores: ids=b&minIcp=50 não exporta b (ICP 49).
+    expect(
+      companiesForExport(list, new URLSearchParams("ids=b&minIcp=50")),
+    ).toEqual([]);
   });
 
   it("seleção limitada a 100 ids", () => {
