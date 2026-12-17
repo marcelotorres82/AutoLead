@@ -252,3 +252,27 @@ test("filtro de fit por produto: sem evidência nada é confirmado, pendente apa
   await page.goto("/companies?productFit=WAAP:INSUFFICIENT");
   await expect(filter).toHaveValue("WAAP:INSUFFICIENT");
 });
+
+test("exportação usa os mesmos filtros da tela, inclusive qualificação", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/companies?qualification=REVIEW");
+  const main = page.getByRole("main");
+  const table = main.getByRole("table");
+  // Demonstração: só a Fundação (ICP 34, sem evidência financeira) fica em revisão.
+  await expect(table.getByText(/Fundação Verde Amanhã/)).toBeVisible();
+  await expect(table.getByText(/Aurora Mercado Digital/)).toHaveCount(0);
+
+  const csvLink = main.getByRole("link", { name: /CSV filtrado/ });
+  await expect(csvLink).toHaveAttribute("href", /qualification=REVIEW/);
+  const href = await csvLink.getAttribute("href");
+  const cookies = await page.context().cookies();
+  const response = await request.get(href!, {
+    headers: { cookie: cookies.map((c) => `${c.name}=${c.value}`).join("; ") },
+  });
+  expect(response.ok()).toBeTruthy();
+  const csv = await response.text();
+  expect(csv).toContain("Fundação Verde Amanhã");
+  expect(csv).not.toContain("Aurora Mercado Digital");
+});

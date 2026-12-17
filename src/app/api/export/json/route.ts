@@ -3,11 +3,7 @@ import { getSession } from "@/lib/auth";
 import { listCompanies } from "@/lib/company-repository";
 import { demoCompanies } from "@/lib/demo-data";
 import { demoMode } from "@/lib/env";
-import {
-  matchesProductFitFilter,
-  parseProductFitFilter,
-  productFitForCompany,
-} from "@/lib/company-product-fit";
+import { companiesForExport } from "@/lib/company-filters";
 import { listPersonas } from "@/lib/operations-repository";
 import { listResearchRuns } from "@/lib/research-run-repository";
 export async function GET(request: Request) {
@@ -21,42 +17,7 @@ export async function GET(request: Request) {
         listResearchRuns(500),
       ]);
   const url = new URL(request.url);
-  const selectedIds = new Set(
-    url.searchParams.get("ids")?.split(",").filter(Boolean).slice(0, 100) ?? [],
-  );
-  const q = url.searchParams.get("q")?.trim().toLowerCase() ?? "";
-  const vertical = url.searchParams.get("vertical")?.trim() ?? "";
-  const solution = url.searchParams.get("solution")?.trim() ?? "";
-  const status = url.searchParams.get("status")?.trim() ?? "";
-  const minIcp = Number(url.searchParams.get("minIcp") ?? "0") || 0;
-  const productFit = parseProductFitFilter(url.searchParams.get("productFit"));
-
-  let companyList = selectedIds.size
-    ? allCompanies.filter((company) => selectedIds.has(company.id))
-    : allCompanies;
-  companyList = companyList.filter((c) => {
-    if (
-      q &&
-      !c.name.toLowerCase().includes(q) &&
-      !c.domain.toLowerCase().includes(q)
-    )
-      return false;
-    if (vertical && vertical !== "Todas" && c.vertical !== vertical)
-      return false;
-    if (solution && solution !== "Todas" && c.solution !== solution)
-      return false;
-    if (status && status !== "Todos" && c.status !== status) return false;
-    if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
-    if (
-      productFit &&
-      !matchesProductFitFilter(
-        productFitForCompany(c).products[productFit.product].status,
-        productFit,
-      )
-    )
-      return false;
-    return true;
-  });
+  const companyList = companiesForExport(allCompanies, url.searchParams);
   const exportedIds = new Set(companyList.map((company) => company.id));
   return NextResponse.json(
     {
