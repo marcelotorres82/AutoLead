@@ -26,16 +26,25 @@ import {
   solutions,
   verticalNames,
   verticalTaxonomy,
-  type Company,
   type CompanyStatus,
   type Vertical,
 } from "@/lib/domain";
 import { scoreLabel } from "@/lib/evidence-intelligence";
 import {
-  matchesProductFitFilter,
   parseProductFitFilter,
   productFitStatuses,
 } from "@/lib/company-product-fit";
+import {
+  companyFiltersToSearchParams,
+  defaultCompanyFilters,
+  filterCompanies,
+  isCompanyEligible,
+  parseCompanyFilters,
+  parseCompanySort,
+  sortCompanies,
+  type CompanyFilters,
+  type CompanySort,
+} from "@/lib/company-filters";
 import { akamaiProducts } from "@/lib/product-fit";
 import { safeExternalHref } from "@/lib/utils";
 
@@ -59,16 +68,6 @@ type SavedPreset = {
 
 const PRESETS_KEY = "atlas-company-filter-presets-v1";
 
-function isCompanyEligible(c: Company): boolean {
-  return (
-    c.qualificationStatus === "READY" &&
-    c.purchaseFitScore !== null &&
-    c.purchaseFitScore !== undefined &&
-    c.purchaseFitScore >= 50 &&
-    c.hasFinancialEvidence === true
-  );
-}
-
 export function CompanyTable() {
   const { companies, updateStatus, enqueueLeadResearch } = useDemoStore();
   const [query, setQuery] = useState("");
@@ -82,9 +81,7 @@ export function CompanyTable() {
   const [minIcp, setMinIcp] = useState(0);
   const [minOpp, setMinOpp] = useState(0);
   const [minConf, setMinConf] = useState(0);
-  const [sortBy, setSortBy] = useState<
-    "icp" | "opportunity" | "confidence" | "date" | "name"
-  >("icp");
+  const [sortBy, setSortBy] = useState<CompanySort>("icp");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [leadSearchPending, setLeadSearchPending] = useState(false);
@@ -93,31 +90,30 @@ export function CompanyTable() {
 
   // Hydrate filters from URL + localStorage presets once on mount
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const qParam = params.get("q");
-    const vParam = params.get("vertical");
-    const subParam = params.get("subsegment");
-    const solParam = params.get("solution");
-    const stParam = params.get("status");
-    const ufParam = params.get("state");
-    const qualParam = params.get("qualification");
-    const fitParam = parseProductFitFilter(params.get("productFit"));
-    const icpParam = Number(params.get("minIcp") ?? "0");
-    const oppParam = Number(params.get("minOpportunity") ?? "0");
-    const confParam = Number(params.get("minConfidence") ?? "0");
+    const fromUrl = parseCompanyFilters(
+      new URLSearchParams(window.location.search),
+    );
 
+    const d = defaultCompanyFilters;
     const timer = window.setTimeout(() => {
-      if (qParam) setQuery(qParam);
-      if (vParam) setVertical(vParam);
-      if (subParam) setSubsegment(subParam);
-      if (solParam) setSolution(solParam);
-      if (stParam) setStatus(stParam);
-      if (ufParam) setStateFilter(ufParam);
-      if (qualParam) setQualification(qualParam);
-      if (fitParam) setProductFit(`${fitParam.product}:${fitParam.status}`);
-      if (Number.isFinite(icpParam) && icpParam > 0) setMinIcp(icpParam);
-      if (Number.isFinite(oppParam) && oppParam > 0) setMinOpp(oppParam);
-      if (Number.isFinite(confParam) && confParam > 0) setMinConf(confParam);
+      // Só aplica o que veio na URL: não sobrescreve com o padrão uma edição
+      // feita antes deste timer.
+      if (fromUrl.query !== d.query) setQuery(fromUrl.query);
+      if (fromUrl.vertical !== d.vertical) setVertical(fromUrl.vertical);
+      if (fromUrl.subsegment !== d.subsegment)
+        setSubsegment(fromUrl.subsegment);
+      if (fromUrl.solution !== d.solution) setSolution(fromUrl.solution);
+      if (fromUrl.status !== d.status) setStatus(fromUrl.status);
+      if (fromUrl.state !== d.state) setStateFilter(fromUrl.state);
+      if (fromUrl.qualification !== d.qualification)
+        setQualification(fromUrl.qualification);
+      if (fromUrl.productFit)
+        setProductFit(
+          `${fromUrl.productFit.product}:${fromUrl.productFit.status}`,
+        );
+      if (fromUrl.minIcp > 0) setMinIcp(fromUrl.minIcp);
+      if (fromUrl.minOpportunity > 0) setMinOpp(fromUrl.minOpportunity);
+      if (fromUrl.minConfidence > 0) setMinConf(fromUrl.minConfidence);
 
       try {
         const raw = localStorage.getItem(PRESETS_KEY);
@@ -133,53 +129,53 @@ export function CompanyTable() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Sync non-sensitive filters back to URL
-  useEffect(() => {
-    if (!hydratedUrl) return;
-    const params = new URLSearchParams();
-    if (query.trim()) params.set("q", query.trim());
-    if (vertical !== "Todas") params.set("vertical", vertical);
-    if (subsegment !== "Todas") params.set("subsegment", subsegment);
-    if (solution !== "Todas") params.set("solution", solution);
-    if (status !== "Todos") params.set("status", status);
-    if (stateFilter !== "Todos") params.set("state", stateFilter);
-    if (qualification !== "all") params.set("qualification", qualification);
-    if (productFit !== "all") params.set("productFit", productFit);
-    if (minIcp > 0) params.set("minIcp", String(minIcp));
-    if (minOpp > 0) params.set("minOpportunity", String(minOpp));
-    if (minConf > 0) params.set("minConfidence", String(minConf));
-    const qs = params.toString();
-    const nextUrl = qs
-      ? `${window.location.pathname}?${qs}`
-      : window.location.pathname;
-    window.history.replaceState(null, "", nextUrl);
-  }, [
-    hydratedUrl,
-    query,
-    vertical,
-    subsegment,
-    solution,
-    status,
-    stateFilter,
-    qualification,
-    productFit,
-    minIcp,
-    minOpp,
-    minConf,
-  ]);
-
   const activeProductFit = useMemo(
     () => parseProductFitFilter(productFit),
     [productFit],
   );
-  // Fit por produto calculado das evidências gravadas (mesma regra do painel
-  // da empresa). Só é calculado quando o filtro está ativo.
-  const fitStatusByCompany = useMemo(() => {
-    if (!activeProductFit) return null;
-    return new Map(
-      companies.map((c) => [c.id, productFitStatuses(c)] as const),
-    );
-  }, [companies, activeProductFit]);
+
+  // Filtro único (mesmo módulo das rotas de exportação CSV/JSON).
+  const currentFilters = useMemo<CompanyFilters>(
+    () => ({
+      query,
+      vertical,
+      subsegment,
+      solution,
+      status,
+      state: stateFilter,
+      qualification:
+        qualification === "READY" || qualification === "REVIEW"
+          ? qualification
+          : "all",
+      productFit: activeProductFit,
+      minIcp,
+      minOpportunity: minOpp,
+      minConfidence: minConf,
+    }),
+    [
+      query,
+      vertical,
+      subsegment,
+      solution,
+      status,
+      stateFilter,
+      qualification,
+      activeProductFit,
+      minIcp,
+      minOpp,
+      minConf,
+    ],
+  );
+
+  // Sync non-sensitive filters back to URL
+  useEffect(() => {
+    if (!hydratedUrl) return;
+    const qs = companyFiltersToSearchParams(currentFilters).toString();
+    const nextUrl = qs
+      ? `${window.location.pathname}?${qs}`
+      : window.location.pathname;
+    window.history.replaceState(null, "", nextUrl);
+  }, [hydratedUrl, currentFilters]);
 
   const availableSubsegments = useMemo(() => {
     if (vertical !== "Todas" && vertical in verticalTaxonomy) {
@@ -201,67 +197,11 @@ export function CompanyTable() {
   );
 
   const filtered = useMemo(() => {
-    const qLower = query.trim().toLowerCase();
-    const list = companies.filter((c) => {
-      if (
-        qLower &&
-        !c.name.toLowerCase().includes(qLower) &&
-        !c.domain.toLowerCase().includes(qLower) &&
-        !c.vertical.toLowerCase().includes(qLower)
-      ) {
-        return false;
-      }
-      if (vertical !== "Todas" && c.vertical !== vertical) return false;
-      if (subsegment !== "Todas" && c.subsegment !== subsegment) return false;
-      if (solution !== "Todas" && c.solution !== solution) return false;
-      if (status !== "Todos" && c.status !== status) return false;
-      if (stateFilter !== "Todos" && c.state !== stateFilter) return false;
-      if (qualification === "READY" && !isCompanyEligible(c)) return false;
-      if (qualification === "REVIEW" && isCompanyEligible(c)) return false;
-      if (activeProductFit && fitStatusByCompany) {
-        const fit = fitStatusByCompany.get(c.id)?.[activeProductFit.product];
-        if (!fit || !matchesProductFitFilter(fit, activeProductFit))
-          return false;
-      }
-      if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
-      if (minOpp > 0 && (c.opportunityScore ?? c.score) < minOpp) return false;
-      if (minConf > 0 && (c.confidenceScore ?? 0) < minConf) return false;
-      return true;
-    });
+    // Fit calculado só para quem passou pelos filtros mais baratos.
+    const list = filterCompanies(companies, currentFilters, productFitStatuses);
 
-    return list.slice().sort((a, b) => {
-      if (sortBy === "icp") {
-        return (b.purchaseFitScore ?? -1) - (a.purchaseFitScore ?? -1);
-      }
-      if (sortBy === "opportunity") {
-        return (
-          (b.opportunityScore ?? b.score) - (a.opportunityScore ?? a.score)
-        );
-      }
-      if (sortBy === "confidence") {
-        return (b.confidenceScore ?? 0) - (a.confidenceScore ?? 0);
-      }
-      if (sortBy === "date") {
-        return b.discoveredAt.localeCompare(a.discoveredAt);
-      }
-      return a.name.localeCompare(b.name);
-    });
-  }, [
-    companies,
-    query,
-    vertical,
-    subsegment,
-    solution,
-    status,
-    stateFilter,
-    qualification,
-    activeProductFit,
-    fitStatusByCompany,
-    minIcp,
-    minOpp,
-    minConf,
-    sortBy,
-  ]);
+    return sortCompanies(list, sortBy);
+  }, [companies, currentFilters, sortBy]);
 
   const pageSize = 25;
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -282,36 +222,16 @@ export function CompanyTable() {
       (company) => company.status === "Aprovada para pesquisar leads",
     );
 
+  // Com seleção, exporta exatamente a seleção; sem seleção, os mesmos
+  // filtros da tela (inclusive `qualification`).
   const exportQueryString = useMemo(() => {
-    const params = new URLSearchParams();
-    if (selected.size) {
-      params.set("ids", Array.from(selected).join(","));
-    } else {
-      if (query.trim()) params.set("q", query.trim());
-      if (vertical !== "Todas") params.set("vertical", vertical);
-      if (subsegment !== "Todas") params.set("subsegment", subsegment);
-      if (solution !== "Todas") params.set("solution", solution);
-      if (status !== "Todos") params.set("status", status);
-      if (stateFilter !== "Todos") params.set("state", stateFilter);
-      if (productFit !== "all") params.set("productFit", productFit);
-      if (minIcp > 0) params.set("minIcp", String(minIcp));
-      if (minOpp > 0) params.set("minOpportunity", String(minOpp));
-      if (minConf > 0) params.set("minConfidence", String(minConf));
-    }
+    const params = selected.size
+      ? new URLSearchParams({ ids: Array.from(selected).join(",") })
+      : companyFiltersToSearchParams(currentFilters);
+    // Mesma ordenação da tela no arquivo exportado.
+    if (sortBy !== "icp") params.set("sort", sortBy);
     return params.toString();
-  }, [
-    selected,
-    query,
-    vertical,
-    subsegment,
-    solution,
-    status,
-    stateFilter,
-    productFit,
-    minIcp,
-    minOpp,
-    minConf,
-  ]);
+  }, [selected, currentFilters, sortBy]);
 
   const change = async (id: string, value: CompanyStatus) => {
     try {
@@ -513,7 +433,7 @@ export function CompanyTable() {
           aria-label="Ordenar por"
           className={selectClass}
           value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          onChange={(e) => setSortBy(parseCompanySort(e.target.value))}
         >
           <option value="icp">Ordenar: ICP (maior primeiro)</option>
           <option value="opportunity">Ordenar: Opportunity</option>
@@ -575,7 +495,12 @@ export function CompanyTable() {
                 setSolution(preset.filters.solution);
                 setStatus(preset.filters.status);
                 setStateFilter(preset.filters.state);
-                setQualification(preset.filters.qualification);
+                setQualification(
+                  preset.filters.qualification === "READY" ||
+                    preset.filters.qualification === "REVIEW"
+                    ? preset.filters.qualification
+                    : "all",
+                );
                 {
                   const fit = parseProductFitFilter(preset.filters.productFit);
                   setProductFit(fit ? `${fit.product}:${fit.status}` : "all");
@@ -583,7 +508,7 @@ export function CompanyTable() {
                 setMinIcp(preset.filters.minIcp);
                 setMinOpp(preset.filters.minOpp);
                 setMinConf(preset.filters.minConf);
-                setSortBy(preset.filters.sortBy as typeof sortBy);
+                setSortBy(parseCompanySort(preset.filters.sortBy));
                 setPage(1);
               }}
             >

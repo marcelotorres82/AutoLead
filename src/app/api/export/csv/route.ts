@@ -4,11 +4,8 @@ import { generateCsv } from "@/lib/csv";
 import { listCompanies } from "@/lib/company-repository";
 import { demoCompanies } from "@/lib/demo-data";
 import { demoMode } from "@/lib/env";
-import {
-  matchesProductFitFilter,
-  parseProductFitFilter,
-  productFitStatuses,
-} from "@/lib/company-product-fit";
+import { productFitStatuses } from "@/lib/company-product-fit";
+import { companiesForExport } from "@/lib/company-filters";
 import type { ProductFitStatus } from "@/lib/product-fit";
 
 const fitLabel: Record<ProductFitStatus, string> = {
@@ -31,61 +28,17 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
   const allCompanies = demoMode ? demoCompanies : await listCompanies();
   const url = new URL(request.url);
-  const selectedIds = new Set(
-    url.searchParams.get("ids")?.split(",").filter(Boolean).slice(0, 100) ?? [],
-  );
-  const q = url.searchParams.get("q")?.trim().toLowerCase() ?? "";
-  const vertical = url.searchParams.get("vertical")?.trim() ?? "";
-  const subsegment = url.searchParams.get("subsegment")?.trim() ?? "";
-  const solution = url.searchParams.get("solution")?.trim() ?? "";
-  const status = url.searchParams.get("status")?.trim() ?? "";
-  const state = url.searchParams.get("state")?.trim() ?? "";
-  const minIcp = Number(url.searchParams.get("minIcp") ?? "0") || 0;
-  const minOpportunity =
-    Number(url.searchParams.get("minOpportunity") ?? "0") || 0;
-  const minConfidence =
-    Number(url.searchParams.get("minConfidence") ?? "0") || 0;
-  const productFit = parseProductFitFilter(url.searchParams.get("productFit"));
-
-  let companyList = selectedIds.size
-    ? allCompanies.filter((company) => selectedIds.has(company.id))
-    : allCompanies;
-
-  companyList = companyList.filter((c) => {
-    if (
-      q &&
-      !c.name.toLowerCase().includes(q) &&
-      !c.domain.toLowerCase().includes(q)
-    )
-      return false;
-    if (vertical && vertical !== "Todas" && c.vertical !== vertical)
-      return false;
-    if (subsegment && subsegment !== "Todas" && c.subsegment !== subsegment)
-      return false;
-    if (solution && solution !== "Todas" && c.solution !== solution)
-      return false;
-    if (status && status !== "Todos" && c.status !== status) return false;
-    if (state && state !== "Todos" && c.state !== state) return false;
-    if (minIcp > 0 && (c.purchaseFitScore ?? -1) < minIcp) return false;
-    if (minOpportunity > 0 && (c.opportunityScore ?? c.score) < minOpportunity)
-      return false;
-    if (minConfidence > 0 && (c.confidenceScore ?? 0) < minConfidence)
-      return false;
-    return true;
-  });
-
   // Fit calculado uma vez por empresa (filtro e colunas usam o mesmo valor).
-  const fitById = new Map(
-    companyList.map((c) => [c.id, productFitStatuses(c)] as const),
-  );
-  if (productFit) {
-    companyList = companyList.filter((c) =>
-      matchesProductFitFilter(
-        fitById.get(c.id)![productFit.product],
-        productFit,
-      ),
-    );
-  }
+  const fitCache = new Map<string, ReturnType<typeof productFitStatuses>>();
+  const fitOf = (c: (typeof allCompanies)[number]) => {
+    let fit = fitCache.get(c.id);
+    if (!fit) {
+      fit = productFitStatuses(c);
+      fitCache.set(c.id, fit);
+    }
+    return fit;
+  };
+  const companyList = companiesForExport(allCompanies, url.searchParams, fitOf);
 
   const csv = generateCsv(
     companyList.map((c) => ({
@@ -113,7 +66,7 @@ export async function GET(request: Request) {
       waap: c.waapScore,
       api_security: c.apiScore,
       guardicore: c.guardicoreScore,
-      ...fitColumns(fitById.get(c.id)!),
+      ...fitColumns(fitOf(c)),
       qualificacao: c.qualificationStatus ?? "NEEDS_RESEARCH",
       evidencias: (c.evidenceDetails ?? []).length,
       fontes: c.sources.map((source) => source.url).join(" | "),
