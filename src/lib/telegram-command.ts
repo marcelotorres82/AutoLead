@@ -1,4 +1,24 @@
 import { agentNames, type AgentName } from "@/lib/agents/registry";
+import { dateInSaoPaulo } from "@/lib/domain";
+
+/**
+ * Data (BRT) da execução de `/pesquisar`. Usa o `message.date` do Telegram,
+ * que é o mesmo em todos os reenvios do update; o relógio do servidor só
+ * entra quando a data falta ou é inválida.
+ */
+export function telegramResearchDate(
+  messageDateSeconds: number | undefined,
+  now: Date = new Date(),
+) {
+  if (
+    typeof messageDateSeconds === "number" &&
+    Number.isSafeInteger(messageDateSeconds) &&
+    messageDateSeconds > 0
+  ) {
+    return dateInSaoPaulo(new Date(messageDateSeconds * 1000));
+  }
+  return dateInSaoPaulo(now);
+}
 
 export type TelegramCommand =
   | { type: "help" }

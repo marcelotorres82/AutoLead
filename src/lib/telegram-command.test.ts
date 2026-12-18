@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseTelegramCommand,
   resolveTelegramVertical,
+  telegramResearchDate,
 } from "@/lib/telegram-command";
 
 const verticals = [
@@ -82,7 +83,9 @@ describe("comandos do Telegram", () => {
       rating: "GOOD_FIT",
       reason: "excelente fit de API",
     });
-    expect(parseTelegramCommand("/feedback Empresa X negativo fora de escopo")).toEqual({
+    expect(
+      parseTelegramCommand("/feedback Empresa X negativo fora de escopo"),
+    ).toEqual({
       type: "feedback",
       companyQuery: "Empresa X",
       rating: "FALSE_POSITIVE",
@@ -99,5 +102,38 @@ describe("comandos do Telegram", () => {
     expect(parseTelegramCommand("teste; DROP TABLE companies").type).toBe(
       "forbidden",
     );
+  });
+});
+
+describe("telegramResearchDate", () => {
+  // 2026-12-17T23:59:30-03:00 (BRT) = 2026-12-18T02:59:30Z
+  const lateMessage = Date.UTC(2026, 11, 18, 2, 59, 30) / 1000;
+
+  it("reenvio após a meia-noite (BRT) mantém a data da mensagem", () => {
+    const afterMidnight = new Date("2026-12-18T03:05:00Z"); // 00:05 BRT
+    expect(telegramResearchDate(lateMessage, afterMidnight)).toBe("2026-12-17");
+    expect(
+      telegramResearchDate(lateMessage, new Date("2026-12-20T12:00:00Z")),
+    ).toBe("2026-12-17");
+  });
+
+  it("usa o fuso de São Paulo, não UTC", () => {
+    // 02:59Z já é dia 18 em UTC, mas ainda dia 17 em BRT.
+    expect(telegramResearchDate(lateMessage)).toBe("2026-12-17");
+    expect(telegramResearchDate(lateMessage + 60)).toBe("2026-12-18");
+  });
+
+  it("sem data válida cai no relógio informado", () => {
+    const now = new Date("2026-12-18T15:00:00Z");
+    for (const invalid of [
+      undefined,
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      expect(telegramResearchDate(invalid, now)).toBe("2026-12-18");
+    }
   });
 });
