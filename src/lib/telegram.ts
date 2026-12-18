@@ -28,6 +28,7 @@ import {
 import {
   parseTelegramCommand,
   resolveTelegramVertical,
+  telegramResearchDate,
 } from "@/lib/telegram-command";
 
 const keyboard = {
@@ -242,6 +243,7 @@ export async function handleTelegramText(
   chatId: string,
   text: string,
   updateId: number,
+  messageDate?: number,
 ) {
   const command = parseTelegramCommand(text);
 
@@ -447,7 +449,13 @@ export async function handleTelegramText(
       label = matches.join(" + ");
       criteria = `Empresas brasileiras da vertical ${label}`;
     }
-    await enqueueResearch(dateInSaoPaulo(), `telegram-${updateId}`, criteria);
+    // A data vem da mensagem, não do relógio: um reenvio do mesmo update após
+    // a meia-noite (BRT) cai na mesma chave (runDate, kind) e não duplica.
+    await enqueueResearch(
+      telegramResearchDate(messageDate),
+      `telegram-${updateId}`,
+      criteria,
+    );
     return sendTelegramMessage(
       chatId,
       `<b>Pesquisa iniciada</b> 🔎\n\nEscopo: ${label}\nVou enviar as contas elegíveis verificadas quando terminar.`,

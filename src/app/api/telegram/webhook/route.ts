@@ -21,6 +21,8 @@ const updateSchema = z.object({
   message: z
     .object({
       text: z.string().max(4096).optional(),
+      // Unix (segundos) definido pelo Telegram; igual em todos os reenvios.
+      date: z.number().int().positive().optional().catch(undefined),
       chat: z.object({ id: z.union([z.number(), z.string()]) }),
     })
     .optional(),
@@ -88,7 +90,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    await handleTelegramText(chatId, text, updateId);
+    await handleTelegramText(chatId, text, updateId, parsed.data.message.date);
   } catch (error) {
     log("error", "telegram_update_failed", updateId, error);
     if (claim.status === "untracked") {
@@ -105,7 +107,12 @@ export async function POST(request: Request) {
       const released = await releaseTelegramUpdate(claim.key).then(
         () => true,
         (releaseError) => {
-          log("error", "telegram_update_release_failed", updateId, releaseError);
+          log(
+            "error",
+            "telegram_update_release_failed",
+            updateId,
+            releaseError,
+          );
           return false;
         },
       );

@@ -119,6 +119,57 @@ describe("POST /api/telegram/webhook", () => {
       "999888777",
       "/status",
       3,
+      undefined,
+    );
+  });
+
+  it("repassa message.date do Telegram para chavear /pesquisar", async () => {
+    handleTelegramTextMock.mockClear();
+    const req = new Request("https://radar.example.com/api/telegram/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": "secret_token_1234567890",
+      },
+      body: JSON.stringify({
+        update_id: 4,
+        message: {
+          text: "/pesquisar geral",
+          date: 1797562770,
+          chat: { id: 999888777 },
+        },
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(handleTelegramTextMock).toHaveBeenCalledWith(
+      "999888777",
+      "/pesquisar geral",
+      4,
+      1797562770,
+    );
+  });
+
+  it("message.date inválido não rejeita o update; cai no relógio", async () => {
+    handleTelegramTextMock.mockClear();
+    const req = new Request("https://radar.example.com/api/telegram/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": "secret_token_1234567890",
+      },
+      body: JSON.stringify({
+        update_id: 5,
+        message: { text: "/status", date: -1, chat: { id: 999888777 } },
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(handleTelegramTextMock).toHaveBeenCalledWith(
+      "999888777",
+      "/status",
+      5,
+      undefined,
     );
   });
 
@@ -222,7 +273,9 @@ describe("POST /api/telegram/webhook", () => {
     );
     dbError.name = "DrizzleQueryError";
     handleTelegramTextMock.mockRejectedValueOnce(dbError);
-    await POST(authorizedUpdate(18, "/feedback Acme Segredo positivo motivo X"));
+    await POST(
+      authorizedUpdate(18, "/feedback Acme Segredo positivo motivo X"),
+    );
     const logged = vi.mocked(console.error).mock.calls.flat().join("\n");
     expect(logged).toContain("DrizzleQueryError:23505");
     expect(logged).not.toContain("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
