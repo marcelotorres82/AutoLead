@@ -46,6 +46,12 @@ import {
   type CompanySort,
 } from "@/lib/company-filters";
 import { akamaiProducts } from "@/lib/product-fit";
+import {
+  buildCompaniesCsv,
+  buildCompaniesJson,
+  csvExportFilename,
+  jsonExportFilename,
+} from "@/lib/company-export";
 import { safeExternalHref } from "@/lib/utils";
 
 type SavedPreset = {
@@ -69,7 +75,8 @@ type SavedPreset = {
 const PRESETS_KEY = "atlas-company-filter-presets-v1";
 
 export function CompanyTable() {
-  const { companies, updateStatus, enqueueLeadResearch } = useDemoStore();
+  const { companies, personas, demoMode, updateStatus, enqueueLeadResearch } =
+    useDemoStore();
   const [query, setQuery] = useState("");
   const [vertical, setVertical] = useState("Todas");
   const [subsegment, setSubsegment] = useState("Todas");
@@ -232,6 +239,46 @@ export function CompanyTable() {
     if (sortBy !== "icp") params.set("sort", sortBy);
     return params.toString();
   }, [selected, currentFilters, sortBy]);
+
+  // Modo demonstração: status e personas alterados vivem só no navegador
+  // (localStorage), e a rota do servidor exportaria os dados originais.
+  // O arquivo é montado aqui, a partir do mesmo estado mostrado na tela.
+  const exportLocally = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    format: "csv" | "json",
+  ) => {
+    if (!demoMode) return;
+    event.preventDefault();
+    const params = new URLSearchParams(exportQueryString);
+    const [content, type, filename] =
+      format === "csv"
+        ? [
+            buildCompaniesCsv(companies, params),
+            "text/csv;charset=utf-8",
+            csvExportFilename(),
+          ]
+        : [
+            JSON.stringify(
+              buildCompaniesJson({
+                allCompanies: companies,
+                personas,
+                history: [],
+                params,
+                mode: "demo",
+              }),
+            ),
+            "application/json",
+            jsonExportFilename,
+          ];
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const change = async (id: string, value: CompanyStatus) => {
     try {
@@ -521,6 +568,7 @@ export function CompanyTable() {
           <Button asChild size="sm" variant="outline">
             <a
               href={`/api/export/csv${exportQueryString ? `?${exportQueryString}` : ""}`}
+              onClick={(event) => exportLocally(event, "csv")}
             >
               <Download className="size-4" />
               {selected.size ? `CSV (${selected.size})` : "CSV filtrado"}
@@ -529,6 +577,7 @@ export function CompanyTable() {
           <Button asChild size="sm" variant="outline">
             <a
               href={`/api/export/json${exportQueryString ? `?${exportQueryString}` : ""}`}
+              onClick={(event) => exportLocally(event, "json")}
             >
               <FileJson className="size-4" />
               JSON
