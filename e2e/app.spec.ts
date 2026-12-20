@@ -293,3 +293,41 @@ test("exportação usa os mesmos filtros da tela, inclusive qualificação", asy
     expect.stringContaining("Fundação Verde Amanhã"),
   ]);
 });
+
+test("modo demonstração: exportação parte do estado local da tela", async ({
+  page,
+}) => {
+  await page.goto("/companies");
+  const main = page.getByRole("main");
+  const table = main.getByRole("table");
+  const name = "Fundação Verde Amanhã (Demonstração)";
+  await table.getByRole("button", { name: `Pausar ${name}` }).click();
+  await expect(page.getByText("Status alterado para Pausada")).toBeVisible();
+
+  const [csvDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    main.getByRole("link", { name: /CSV filtrado/ }).click(),
+  ]);
+  expect(csvDownload.suggestedFilename()).toMatch(
+    /^prospect-radar-\d{4}-\d{2}-\d{2}\.csv$/,
+  );
+  const fs = await import("node:fs/promises");
+  const csv = await fs.readFile((await csvDownload.path())!, "utf8");
+  const row = csv.split("\r\n").find((line) => line.includes(name));
+  expect(row).toContain('"Pausada"');
+
+  const [jsonDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    main.getByRole("link", { name: "JSON" }).click(),
+  ]);
+  const json = JSON.parse(
+    await fs.readFile((await jsonDownload.path())!, "utf8"),
+  );
+  expect(json.filters).toEqual({ mode: "demo" });
+  const exported = json.companies.find(
+    (c: { name: string }) => c.name === name,
+  );
+  expect(exported.status).toBe("Pausada");
+  // Mesmo número de empresas da tela.
+  await expect(table.locator("tbody tr")).toHaveCount(json.companies.length);
+});
