@@ -6,7 +6,9 @@ import {
   type QualificationReport,
 } from "@/lib/high-precision";
 
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { getDb } from "@/db";
 import {
   companies,
@@ -655,9 +657,87 @@ export async function persistAnalyzedCompanies(
       evidence: evidenceRecords,
       technicalSignals: companySignals,
     });
-    const [inserted] = await db
-      .insert(companies)
-      .values({
+    // Fontes são globais (únicas por URL) e o upsert é idempotente: podem
+    // ficar fora da transação sem deixar empresa parcial para trás.
+    const sourceIdByUrl = new Map<string, string>();
+    for (const item of validEvidence) {
+      const search = resultByUrl.get(item.sourceUrl)!;
+      if (sourceIdByUrl.has(search.url)) continue;
+      let [source] = await db
+        .insert(sources)
+        .values({
+          title: search.title,
+          domain: new URL(search.url).hostname.replace(/^www\./, ""),
+          url: search.url,
+          publishedAt: search.publishedAt ? new Date(search.publishedAt) : null,
+          accessedAt: new Date(),
+          summary: search.content.slice(0, 1500),
+          rawMetadata: { provider: search.provider ?? "unknown" },
+        })
+        .onConflictDoNothing({ target: sources.url })
+        .returning({ id: sources.id });
+      if (!source) {
+        [source] = await db
+          .select({ id: sources.id })
+          .from(sources)
+          .where(eq(sources.url, search.url))
+          .limit(1);
+      }
+      if (source) sourceIdByUrl.set(search.url, source.id);
+    }
+
+    // Empresa, scores, sinais, evidências, SDR e vínculo com a execução são
+    // gravados num único batch (transação no driver neon-http): ou tudo entra,
+    // ou nada entra. IDs são gerados aqui para ligar as linhas sem round-trip.
+    const companyId = randomUUID();
+    const persistedEvidence: Array<
+      (typeof evidenceRecords)[number] & { id: string }
+    > = [];
+    const evidenceRows: Array<typeof companyEvidence.$inferInsert> = [];
+    for (const [index, item] of validEvidence.entries()) {
+      const search = resultByUrl.get(item.sourceUrl)!;
+      const sourceId = sourceIdByUrl.get(search.url);
+      if (!sourceId) continue;
+      const evidenceRecord = evidenceRecords[index];
+      const evidenceId = randomUUID();
+      evidenceRows.push({
+        id: evidenceId,
+        companyId,
+        sourceId,
+        kind: item.kind,
+        content: item.quote ?? item.content,
+        evidenceType: evidenceRecord.type,
+        statementKind: evidenceRecord.statementKind,
+        excerpt: evidenceRecord.excerpt,
+        confidence: evidenceRecord.confidence,
+        sourceQuality: evidenceRecord.sourceQuality,
+        freshnessScore: evidenceRecord.freshnessScore,
+        verified: evidenceRecord.verified,
+        relevantSolutions: evidenceRecord.relevantSolutions,
+        collectedAt: new Date(evidenceRecord.collectedAt),
+      });
+      persistedEvidence.push({ ...evidenceRecord, id: evidenceId });
+    }
+    const sdr = new SDRIntelligenceEngine().interpret({
+      solution: recommendedSolution,
+      evidence: persistedEvidence,
+      confidence: evidenceScores.confidenceScore,
+    });
+
+    const aliases = [candidate.tradeName]
+      .filter(
+        (alias) =>
+          alias && normalizeName(alias) !== normalizeName(candidate.name),
+      )
+      .map((alias) => ({
+        companyId,
+        alias: alias as string,
+        normalizedAlias: normalizeName(alias as string),
+      }));
+
+    const writes: BatchItem<"pg">[] = [
+      db.insert(companies).values({
+        id: companyId,
         name: candidate.name,
         tradeName: candidate.tradeName || null,
         normalizedName: normalizeName(candidate.name),
@@ -687,148 +767,97 @@ export async function persistAnalyzedCompanies(
         demo: false,
         analysisMetadata: metadata,
         originRunId: runId,
-      })
-      .returning({ id: companies.id });
-    if (!inserted) continue;
-
-    const aliases = [candidate.tradeName]
-      .filter(
-        (alias) =>
-          alias && normalizeName(alias) !== normalizeName(candidate.name),
-      )
-      .map((alias) => ({
-        companyId: inserted.id,
-        alias,
-        normalizedAlias: normalizeName(alias),
-      }));
+      }),
+    ];
     if (aliases.length)
-      await db.insert(companyAliases).values(aliases).onConflictDoNothing();
-
-    await db.insert(solutionScores).values([
-      {
-        companyId: inserted.id,
-        solution: "API Security",
-        score: evidenceScores.apiSecurityScore,
-        breakdown,
-      },
-      {
-        companyId: inserted.id,
-        solution: "WAAP",
-        score: evidenceScores.waapScore,
-        breakdown,
-      },
-      {
-        companyId: inserted.id,
-        solution: "Guardicore",
-        score: evidenceScores.guardicoreScore,
-        breakdown,
-      },
-    ]);
-
-    await db.insert(opportunityScores).values({
-      companyId: inserted.id,
-      digitalExposureScore: evidenceScores.digitalExposureScore,
-      waapScore: evidenceScores.waapScore,
-      apiSecurityScore: evidenceScores.apiSecurityScore,
-      guardicoreScore: evidenceScores.guardicoreScore,
-      confidenceScore: evidenceScores.confidenceScore,
-      opportunityScore: evidenceScores.opportunityScore,
-      evidenceCount: evidenceScores.evidenceCount,
-      independentSourceCount: evidenceScores.independentSourceCount,
-      algorithmVersion: evidenceScores.algorithmVersion,
-      purchaseFitScore: purchaseFit.score,
-      purchaseFitVersion: purchaseFit.version,
-      hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
-      purchaseFitBreakdown: purchaseFit,
-      breakdown: { gate: gate.reasons, purchaseFitReasons: purchaseFit.reasons },
-    });
-
-    if (companySignals.length)
-      await db.insert(technicalSignals).values(
-        companySignals.map((signal) => ({
-          companyId: inserted.id,
-          type: signal.type,
-          value: signal.value,
-          sourceUrl: signal.sourceUrl,
-          detectionMethod: signal.detectionMethod,
-          confidence: signal.confidence,
-          detectedAt: new Date(signal.detectedAt),
-        })),
+      writes.push(
+        db.insert(companyAliases).values(aliases).onConflictDoNothing(),
       );
-
-    const persistedEvidence: Array<
-      (typeof evidenceRecords)[number] & { id: string }
-    > = [];
-    for (const [index, item] of validEvidence.entries()) {
-      const search = resultByUrl.get(item.sourceUrl)!;
-      const evidenceRecord = evidenceRecords[index];
-      let [source] = await db
-        .insert(sources)
-        .values({
-          title: search.title,
-          domain: new URL(search.url).hostname.replace(/^www\./, ""),
-          url: search.url,
-          publishedAt: search.publishedAt ? new Date(search.publishedAt) : null,
-          accessedAt: new Date(),
-          summary: search.content.slice(0, 1500),
-          rawMetadata: { provider: search.provider ?? "unknown" },
-        })
-        .onConflictDoNothing({ target: sources.url })
-        .returning();
-      if (!source) {
-        [source] = await db
-          .select()
-          .from(sources)
-          .where(eq(sources.url, search.url))
-          .limit(1);
-      }
-      if (source) {
-        const [savedEvidence] = await db
-          .insert(companyEvidence)
-          .values({
-            companyId: inserted.id,
-            sourceId: source.id,
-            kind: item.kind,
-            content: item.quote ?? item.content,
-            evidenceType: evidenceRecord.type,
-            statementKind: evidenceRecord.statementKind,
-            excerpt: evidenceRecord.excerpt,
-            confidence: evidenceRecord.confidence,
-            sourceQuality: evidenceRecord.sourceQuality,
-            freshnessScore: evidenceRecord.freshnessScore,
-            verified: evidenceRecord.verified,
-            relevantSolutions: evidenceRecord.relevantSolutions,
-            collectedAt: new Date(evidenceRecord.collectedAt),
-          })
-          .returning({ id: companyEvidence.id });
-        if (savedEvidence)
-          persistedEvidence.push({ ...evidenceRecord, id: savedEvidence.id });
-      }
-    }
-    const sdr = new SDRIntelligenceEngine().interpret({
-      solution: recommendedSolution,
-      evidence: persistedEvidence,
-      confidence: evidenceScores.confidenceScore,
-    });
+    writes.push(
+      db.insert(solutionScores).values([
+        {
+          companyId,
+          solution: "API Security",
+          score: evidenceScores.apiSecurityScore,
+          breakdown,
+        },
+        {
+          companyId,
+          solution: "WAAP",
+          score: evidenceScores.waapScore,
+          breakdown,
+        },
+        {
+          companyId,
+          solution: "Guardicore",
+          score: evidenceScores.guardicoreScore,
+          breakdown,
+        },
+      ]),
+      db.insert(opportunityScores).values({
+        companyId,
+        digitalExposureScore: evidenceScores.digitalExposureScore,
+        waapScore: evidenceScores.waapScore,
+        apiSecurityScore: evidenceScores.apiSecurityScore,
+        guardicoreScore: evidenceScores.guardicoreScore,
+        confidenceScore: evidenceScores.confidenceScore,
+        opportunityScore: evidenceScores.opportunityScore,
+        evidenceCount: evidenceScores.evidenceCount,
+        independentSourceCount: evidenceScores.independentSourceCount,
+        algorithmVersion: evidenceScores.algorithmVersion,
+        purchaseFitScore: purchaseFit.score,
+        purchaseFitVersion: purchaseFit.version,
+        hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
+        purchaseFitBreakdown: purchaseFit,
+        breakdown: {
+          gate: gate.reasons,
+          purchaseFitReasons: purchaseFit.reasons,
+        },
+      }),
+    );
+    if (companySignals.length)
+      writes.push(
+        db.insert(technicalSignals).values(
+          companySignals.map((signal) => ({
+            companyId,
+            type: signal.type,
+            value: signal.value,
+            sourceUrl: signal.sourceUrl,
+            detectionMethod: signal.detectionMethod,
+            confidence: signal.confidence,
+            detectedAt: new Date(signal.detectedAt),
+          })),
+        ),
+      );
+    if (evidenceRows.length)
+      writes.push(db.insert(companyEvidence).values(evidenceRows));
     if (sdr)
-      await db.insert(sdrIntelligence).values({
-        companyId: inserted.id,
-        researchRunId: runId,
-        recommendedSolution: sdr.recommendedSolution,
-        whyNow: sdr.whyNow,
-        callOpening: sdr.callOpening,
-        discoveryQuestions: sdr.discoveryQuestions,
-        likelyChallenges: sdr.likelyChallenges,
-        relevantEvidenceIds: sdr.relevantEvidenceIds,
-        recommendedPersonas: sdr.recommendedPersonas,
-        hypothesis: sdr.hypothesis,
-        confidence: sdr.confidence,
-      });
-    await db.insert(researchRunCompanies).values({
-      runId,
-      companyId: inserted.id,
-      rank: created + 1,
-    });
+      writes.push(
+        db.insert(sdrIntelligence).values({
+          companyId,
+          researchRunId: runId,
+          recommendedSolution: sdr.recommendedSolution,
+          whyNow: sdr.whyNow,
+          callOpening: sdr.callOpening,
+          discoveryQuestions: sdr.discoveryQuestions,
+          likelyChallenges: sdr.likelyChallenges,
+          relevantEvidenceIds: sdr.relevantEvidenceIds,
+          recommendedPersonas: sdr.recommendedPersonas,
+          hypothesis: sdr.hypothesis,
+          confidence: sdr.confidence,
+        }),
+      );
+    writes.push(
+      db.insert(researchRunCompanies).values({
+        runId,
+        companyId,
+        rank: created + 1,
+      }),
+    );
+    const [firstWrite, ...otherWrites] = writes;
+    await db.batch([firstWrite, ...otherWrites]);
+    const inserted = { id: companyId };
+
     try {
       await withResearchStage(
         {
