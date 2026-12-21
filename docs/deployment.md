@@ -8,3 +8,4 @@
 6. Confirme `CRON_SECRET` e os crons de `vercel.json` (agenda em `docs/atlas-operations.md`).
 
 Ative `RESEARCH_DEBUG=true` somente durante diagnóstico. Logs não incluem chaves, cookies ou cabeçalhos sensíveis. Em rollout, monitore `NEEDS_RESEARCH`, custo, duração e falhas por estágio antes de ajustar pesos.
+7. Limites dos planos gratuitos e elegibilidade para uso profissional: `docs/cloud-hosting-evaluation.md`.
