@@ -85,6 +85,97 @@ const LEADING_HEDGE =
 const LEADING_NEGATION =
   /\b(?:n[ãa]o|nunca|jamais|not|never|no\s+longer|deixou\s+de)\b[^.;\n]{0,25}$/i;
 
+/** Começo e fim de palavra que respeitam acentos (o \\b do JS não respeita). */
+const WORD_START = String.raw`(?<!\p{L})`;
+const WORD_END = String.raw`(?!\p{L})`;
+/**
+ * O número só é movimentação, plano ou parte quando é objeto direto do verbo
+ * ("demitiu 300", "vai contratar mais 200"). Com qualquer outra palavra no meio
+ * ("comprou a rival e fechou o ano com 1.200") ele continua valendo como total,
+ * para que um total baixo nunca seja escondido.
+ */
+function directObjectOf(verbs: string): RegExp {
+  return new RegExp(
+    `${WORD_START}(?:${verbs})(?:\\s+(?:mais|outr[oa]s|nov[oa]s|de|another|more))*\\s*$`,
+    "iu",
+  );
+}
+const HEADCOUNT = String.raw`(?:(?:o|seu|its|the)\s+)?(?:quadro|efetivo|workforce|headcount)(?:\s+de\s+(?:pessoal|funcion[áa]rios))?`;
+/** Planos e projeções ("vai contratar", "terá"): ainda não são fato. */
+const PLANNED = directObjectOf(
+  String.raw`(?:vai|v[ãa]o|ir[áa]|ir[ãa]o|pretendem?|planejam?|prev[êe]|prev[êe]em|deve|devem|dever[áa]|dever[ãa]o)\s+(?:contratar|admitir|demitir|desligar|cortar|comprar|adquirir|instalar|ativar|ter|chegar\s+a|(?:expandir|ampliar|aumentar|reduzir)\s+${HEADCOUNT}\s+(?:para|em))|ter[áa]|ter[ãa]o|contratar[áa]|contratar[ãa]o|demitir[áa]|demitir[ãa]o|ativar[áa]|(?:will|plans?\s+to|intends?\s+to|expects?\s+to)\s+(?:have|hire|reach|buy|add|cut|lay\s+off)`,
+);
+/** Saídas: não informam o total nem são parte dele. */
+const REDUCTION = directObjectOf(
+  String.raw`demit(?:iu|iram|ir|e|em)|demiss(?:[ãa]o|[õo]es)(?:\s+em\s+massa)?(?:\s+dos|\s+ating(?:e|em|iu|iram))?|deslig(?:ou|aram|ar|amentos?)|dispens(?:ou|aram|ar)|cort(?:ou|aram|ar|es?)|desativ(?:ou|aram|ar)|aposent(?:ou|aram)|vend(?:eu|eram|er)|(?:reduz(?:iu|iram|ir)?|cut)\s+${HEADCOUNT}\s+(?:em|by)|la(?:id|ying)\s+off|layoffs?\s+of|fired|cut|decommissioned`,
+);
+/** Totais que deixaram de valer. */
+const FORMER_TOTAL = directObjectOf(
+  String.raw`j[áa]\s+teve|chegou\s+a\s+ter|used\s+to\s+have`,
+);
+/**
+ * Entradas e ações sobre parte. Para empregados não informam o total; para
+ * servidores e licenças comprovam um mínimo ("contratou 80 VMs na AWS").
+ */
+const ADDITION = directObjectOf(
+  String.raw`contrat(?:ou|aram|ar)|contrata[çc](?:[ãa]o|[õo]es)|admiti(?:u|ram)|trein(?:ou|aram|ar)|capacit(?:ou|aram|ar)|(?:ampliou|aumentou)\s+${HEADCOUNT}\s+em|(?:comprou|adquiriu)(?:\s+(?:uma\s+)?empresa\s+com)?|compraram|adquiriram|hired|trained|bought`,
+);
+/** Parte do parque ou do quadro: comprova um mínimo, nunca reprova. */
+const SUBSET_VERB = directObjectOf(
+  String.raw`migr(?:ou|aram)|virtualiz(?:ou|aram)|instal(?:ou|aram)|ating(?:iu|iram)|afet(?:ou|aram)|criptograf(?:ou|aram)|compromet(?:eu|eram)|migrated|encrypted|affected|compromised`,
+);
+/**
+ * Exige um local em maiúscula ("a fábrica de Betim emprega"): "a fábrica de
+ * calçados Acme tem" pode ser a própria empresa.
+ */
+const SUBSET_SITE =
+  /(?<!\p{L})(?:[Aa]|[Nn]a|[Dd]a)\s+(?:nova\s+)?(?:unidade|f[áa]brica|filial|planta)\s+(?:de|do|da|em|no|na)\s+(?!Brasil)\p{Lu}\p{L}+(?:\s+\p{Lu}\p{L}+)?\s+(?:emprega|tem|possui|opera|conta\s+com)\s*$/u;
+const REDUCTION_AFTER = new RegExp(
+  `^\\s*(?:(?:foram|ser[ãa]o|were|will\\s+be|have\\s+been)\\s+(?:demitid|desligad|dispensad|desativad|vendid|laid\\s+off|fired|decommissioned)|(?:demitid|dispensad)[oa]s${WORD_END})`,
+  "iu",
+);
+const ADDITION_AFTER =
+  /^\s*(?:foram|were|have\s+been)\s+(?:contratad|admitid|treinad|capacitad|hired|trained)/iu;
+const PLANNED_AFTER =
+  /^\s*(?:ser[ãa]o|will\s+be)\s+(?:contratad|admitid|treinad|capacitad|comprad|adquirid|instalad|ativad|hired|trained|bought|installed)/iu;
+const SUBSET_AFTER =
+  /^\s*(?:foram|were)\s+(?:migrad|virtualizad|comprad|adquirid|instalad|atingid|afetad|criptografad|comprometid|migrated|bought|encrypted|affected|compromised)/iu;
+/** "demitiu 1.200 funcionários em São Paulo e 900 funcionários no Rio". */
+const LIST_LINK =
+  /^(?:\s+(?:em|no|na|in|at)\s+\p{L}+(?:\s+\p{L}+){0,2})?\s*,?\s*(?:e|and)(?:\s+(?:outr[oa]s|mais|another))*\s*$/iu;
+
+/** Verbo de total colado ao número: "... e tem 1.400 funcionários". */
+const STOCK_ANCHOR = new RegExp(
+  `${WORD_START}(?:tem|tinha|possui|mant[ée]m|emprega|opera|restam|restaram|s[ãa]o|com|has|employs|operates)\\s*$`,
+  "iu",
+);
+
+type CountScope = "total" | "subset" | "reduction" | "flow" | "planned";
+
+/** O número é o total da empresa, uma parte, uma movimentação ou um plano? */
+function countScope(
+  text: string,
+  start: number,
+  end: number,
+  metric: MetricKind,
+): CountScope {
+  const before = text.slice(Math.max(0, start - 100), start);
+  const after = text.slice(end);
+  const addition: CountScope = metric === "employees" ? "flow" : "subset";
+  if (PLANNED_AFTER.test(after) || PLANNED.test(before)) return "planned";
+  if (REDUCTION_AFTER.test(after) || REDUCTION.test(before)) return "reduction";
+  if (FORMER_TOTAL.test(before)) return "flow";
+  if (ADDITION_AFTER.test(after) || ADDITION.test(before)) return addition;
+  // "A unidade de Betim emprega 800": o total é da unidade.
+  if (
+    SUBSET_AFTER.test(after) ||
+    SUBSET_VERB.test(before) ||
+    SUBSET_SITE.test(before)
+  )
+    return "subset";
+  return "total";
+}
+
 const METRIC_NOUNS: Record<MetricKind, string> = {
   servers: String.raw`(?:servidores\s+\(?(?:f[íi]sicos|virtuais|de\s+aplica[çc][ãa]o|linux|windows|em\s+(?:data\s*center|nuvem))|servers\b|vms\b|m[áa]quinas\s+virtuais|virtual\s+machines|hosts\s+f[íi]sicos)`,
   employees: String.raw`(?:funcion[áa]rios|colaboradores|empregados|employees|trabalhadores|servidores\s+(?:p[úu]blicos|efetivos|ativos\s+no\s+quadro))`,
@@ -141,6 +232,7 @@ function isDecisiveEvidence(item: EvidenceRecord): string | null {
 type RawObservation = {
   metric: MetricKind;
   negated: boolean;
+  scope: CountScope;
   min: number;
   max: number;
   approximate: boolean;
@@ -173,6 +265,7 @@ function findRawObservations(text: string): RawObservation[] {
         found.push({
           metric,
           negated: LEADING_NEGATION.test(before),
+          scope: countScope(text, start, end, metric),
           min: Math.min(lo, hi),
           max: Math.max(lo, hi),
           approximate:
@@ -207,6 +300,7 @@ function findRawObservations(text: string): RawObservation[] {
           negated: LEADING_NEGATION.test(
             text.slice(Math.max(0, start - 40), start),
           ),
+          scope: countScope(text, start, end, metric),
           ...bounds,
           matchedText: match[0].trim(),
           start,
@@ -215,6 +309,17 @@ function findRawObservations(text: string): RawObservation[] {
       }
     }
   }
+  // Itens de uma lista herdam o sentido do primeiro ("demitiu 300 e 200").
+  found.sort((a, b) => a.start - b.start);
+  found.forEach((obs, index) => {
+    const previous = found[index - 1];
+    if (
+      obs.scope === "total" &&
+      previous?.metric === obs.metric &&
+      LIST_LINK.test(text.slice(previous.end, obs.start))
+    )
+      obs.scope = previous.scope;
+  });
   return found;
 }
 
@@ -235,10 +340,21 @@ export function extractMetricObservations(
       // ("49 físicos e 30 virtuais"): nenhuma delas reprova sozinha.
       const distinctSameMetric = new Set(
         raw
-          .filter((o) => o.metric === obs.metric)
+          .filter(
+            // Uma saída só fica de fora quando este número é claramente o
+            // total: vem antes dela ou logo após um verbo de total. Senão pode
+            // ser outro item da lista de demissões e não reprova a empresa.
+            (o) =>
+              o.metric === obs.metric &&
+              !(
+                o.scope === "reduction" &&
+                (obs.start < o.start ||
+                  STOCK_ANCHOR.test(item.claim.slice(0, obs.start)))
+              ),
+          )
           .map((o) => `${o.min}|${o.max}`),
       );
-      const partial = distinctSameMetric.size > 1;
+      const partial = distinctSameMetric.size > 1 || obs.scope === "subset";
       const bounds = {
         min: obs.min,
         max: partial ? Infinity : obs.max,
@@ -249,6 +365,11 @@ export function extractMetricObservations(
       if (notDecisive) ignoredReason = notDecisive;
       else if (obs.negated)
         ignoredReason = "Métrica aparece negada no trecho; não é prova.";
+      else if (obs.scope === "flow" || obs.scope === "reduction")
+        ignoredReason =
+          "Número de movimentação ou total antigo (demissão, contratação, desativação), não o total atual da empresa.";
+      else if (obs.scope === "planned")
+        ignoredReason = "Número planejado ou projetado; ainda não é fato.";
       else if (wrongEntity)
         ignoredReason =
           "Trecho cita CVE, contexto global, clientes ou grupo controlador; métrica pode não ser da empresa.";
@@ -342,6 +463,17 @@ const MEDIA_MENTION =
 const API_TEXT =
   /\bapis?\b|openapi|swagger|open\s+(?:banking|finance|insurance)|developer\s+portal|portal\s+de\s+desenvolvedores|api\s+gateway|integra[çc](?:[ãa]o|[õo]es)\s+via\s+api/i;
 
+const SURFACE_NOUN = String.raw`(?:e-?commerce|loja\s+virtual|portal|aplica[çc](?:[ãa]o|[õo]es)\s+web|web\s+applications?|internet\s+banking|site\s+transacional|marketplace|apis?(?!\p{L}))`;
+/**
+ * Superfície planejada ou encerrada. O substantivo precisa ser o objeto direto
+ * do verbo ("encerrou 2025 com alta no e-commerce" fala de superfície atual), e
+ * o trecho termina onde pode começar uma superfície atual ("e já opera...").
+ */
+const SURFACE_NOT_CURRENT = new RegExp(
+  `${WORD_START}(?:(?:vai|v[ãa]o|ir[áa]|ir[ãa]o|deve|pretendem?|planejam?|prev[êe]|estudam?|will|plans?\\s+to|intends?\\s+to)\\s+(?:lan[çc]ar|criar|publicar|abrir|desenvolver|implantar|ter|o\\s+lan[çc]amento\\s+de|launch|build|create|publish)|lan[çc]ar[áa]|encerrou|descontinuou|desativou|fechou|shut\\s+down|discontinued)\\s+(?:(?:os?|as?|uma?|seus?|suas?|nov[oa]s?|pr[óo]pri[oa]s?|its|an|the|new)\\s+){0,3}${SURFACE_NOUN}(?:(?!\\s+(?:(?:e|and)\\s+(?:j[áa]\\s+)?(?:tem|possui|opera|mant[ée]m|segue|oferece|publica|exp[õo]e|vende|has|operates|offers)|em|n[oa]s?|seus?|suas?|al[ée]m|para|com\\s+[ao]s?)(?!\\p{L}))[^.;,\\n])*|${SURFACE_NOUN}\\s+foi\\s+(?:encerrad|descontinuad|desativad)[oa]`,
+  "giu",
+);
+
 function evaluateSurfaceProduct(
   product: "WAAP" | "API Security",
   evidence: EvidenceRecord[],
@@ -372,8 +504,11 @@ function evaluateSurfaceProduct(
   });
   // Tags amplas (relevantSolutions/type) só indicam potencial: confirmar
   // exige menção explícita de aplicação web / API na alegação verificada.
+  // Trechos sobre planos ou serviços encerrados não provam superfície atual.
   const decisive = related.filter(
-    (item) => !isDecisiveEvidence(item) && textRegex.test(item.claim),
+    (item) =>
+      !isDecisiveEvidence(item) &&
+      textRegex.test(item.claim.replace(SURFACE_NOT_CURRENT, " ")),
   );
   const label =
     product === "WAAP" ? "aplicações web relevantes" : "APIs relevantes";

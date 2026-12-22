@@ -507,3 +507,245 @@ describe("regressões da revisão Sourcery", () => {
     expect(result.reasons.join(" ")).toMatch(/conflitantes/);
   });
 });
+
+describe("movimentação, parte e plano não são o total da empresa", () => {
+  const users = fact("A companhia tem 1.200 usuários internos.", {
+    sourceUrl: "https://www.exemplo.com.br/usuarios",
+  });
+
+  it.each([
+    "A empresa demitiu 300 funcionários.",
+    "A empresa demitiu 2.000 funcionários.",
+    "Demissão de 250 empregados.",
+    "300 funcionários foram demitidos.",
+    "Laid off 300 employees.",
+    "Contratou 200 colaboradores em 2026.",
+    "Vai contratar 1.600 colaboradores até 2027.",
+    "A nova sede terá 400 funcionários.",
+    "Vai expandir o quadro para 2.000 funcionários.",
+    "Treinou 2.000 colaboradores em segurança.",
+    "Reduziu o quadro em 2.000 funcionários.",
+    "Já teve 2.000 funcionários.",
+    "A fábrica de Betim emprega 800 funcionários.",
+  ])("Workforce Protector fica pendente: %s", (claim) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      "PENDING_QUALIFICATION",
+    );
+  });
+
+  it.each([
+    ["Tem 1.700 funcionários após demitir 300 funcionários.", "CONFIRMED"],
+    ["Demitiu 300 pessoas e tem 1.700 funcionários.", "CONFIRMED"],
+    ["Após a contratação recente, tem 1.501 funcionários.", "CONFIRMED"],
+    ["Ao final de 2025, a companhia tinha 8.000 funcionários.", "CONFIRMED"],
+    ["Tem 1.400 funcionários após demitir 300 funcionários.", "INSUFFICIENT"],
+    ["Reduziu o quadro para 1.400 funcionários.", "INSUFFICIENT"],
+  ])("o total atual continua decidindo: %s", (claim, expected) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      expected,
+    );
+  });
+
+  it.each([
+    ["Migrou 40 servidores virtuais para a nuvem.", "PENDING_QUALIFICATION"],
+    ["30 servidores virtuais foram atingidos.", "PENDING_QUALIFICATION"],
+    ["Comprou 20 servidores físicos.", "PENDING_QUALIFICATION"],
+    ["Planeja adquirir 60 servidores físicos.", "PENDING_QUALIFICATION"],
+    ["Desativou 80 servidores físicos.", "PENDING_QUALIFICATION"],
+    ["Migrou 80 servidores virtuais para a nuvem.", "CONFIRMED"],
+  ])("Guardicore: %s", (claim, expected) => {
+    expect(status("Guardicore", [fact(claim)]).status).toBe(expected);
+  });
+
+  it("demissões não conflitam com o total comprovado em outra fonte", () => {
+    const result = status("Workforce Protector", [
+      fact("A empresa tem 5.000 funcionários."),
+      fact("A empresa demitiu 300 funcionários."),
+      users,
+    ]);
+    expect(result.status).toBe("CONFIRMED");
+  });
+
+  it("explica por que o número foi ignorado", () => {
+    const [flow] = extractMetricObservations([
+      fact("A empresa demitiu 300 funcionários."),
+    ]);
+    expect(flow).toMatchObject({ decisive: false, min: 300 });
+    expect(flow?.ignoredReason).toMatch(/movimentação/);
+  });
+
+  it.each([
+    ["WAAP", "A empresa planeja lançar e-commerce em 2027."],
+    ["WAAP", "Encerrou seu e-commerce em 2025."],
+    ["API Security", "Pretende publicar APIs para parceiros."],
+  ] as const)("%s não confirma superfície não atual: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
+  });
+
+  it("superfície atual confirma mesmo com outro plano na mesma frase", () => {
+    const item = fact("Opera e-commerce próprio e planeja lançar APIs.");
+    expect(status("WAAP", [item]).status).toBe("CONFIRMED");
+    expect(status("API Security", [item]).status).toBe("PENDING_QUALIFICATION");
+  });
+
+  // Achados da revisão independente: a regra não pode afrouxar nem apagar totais.
+  it.each([
+    ["A empresa possui 800 funcionários contratados.", "INSUFFICIENT"],
+    ["Comprou a Acme em 2020 e hoje tem 1.200 funcionários.", "INSUFFICIENT"],
+    ["Demitiu 200 de seus 1.200 funcionários.", "INSUFFICIENT"],
+    ["Fábrica de calçados com 300 funcionários.", "INSUFFICIENT"],
+    ["Reduziu o quadro a 1.400 funcionários.", "INSUFFICIENT"],
+    [
+      "Após cortes a empresa conta atualmente com 1.200 funcionários.",
+      "INSUFFICIENT",
+    ],
+    ["Após as demissões restam 1.200 funcionários.", "INSUFFICIENT"],
+    ["Comprou a rival e fechou o ano com 1.200 funcionários.", "INSUFFICIENT"],
+    [
+      "Aumentou a receita em 20% com apenas 1.200 funcionários.",
+      "INSUFFICIENT",
+    ],
+    ["Vai pagar bônus aos 1.200 funcionários.", "INSUFFICIENT"],
+    ["A empresa deve salários a 1.200 funcionários.", "INSUFFICIENT"],
+    [
+      "Acme acquired Beta in 2020 and now totals 1,200 employees.",
+      "INSUFFICIENT",
+    ],
+    ["A fábrica de calçados Acme tem 300 funcionários.", "INSUFFICIENT"],
+    ["A filial do Brasil tem 1.200 funcionários.", "INSUFFICIENT"],
+    ["A empresa contrata 1.200 funcionários em regime CLT.", "INSUFFICIENT"],
+    ["Demitiu 300 funcionários e hoje tem 1.200 funcionários.", "INSUFFICIENT"],
+  ])("total baixo reprova e conflita com outra fonte: %s", (claim, alone) => {
+    const other = fact("A empresa tem 5.000 funcionários.");
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      alone,
+    );
+    expect(
+      status("Workforce Protector", [fact(claim), other, users]).status,
+    ).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    "Tem 900 funcionários em São Paulo e contratou outros 800 funcionários no Rio.",
+    "Tinha 1.400 funcionários e contratou 200 funcionários em 2026.",
+    "Treinou 900 funcionários da matriz e tem 800 funcionários nas filiais.",
+    "The company used to have 2,000 employees.",
+    "The company will have 2,000 employees by 2027.",
+    "Acme plans to have 2,000 employees.",
+    "A empresa demite 2.000 funcionários.",
+    "Demitirá 2.000 funcionários.",
+    "Contratará 2.000 colaboradores.",
+    "Deve chegar a 2.000 funcionários em 2027.",
+    "Ampliou o quadro em 2.000 funcionários.",
+    "2,000 employees have been laid off.",
+    "Adquiriu empresa com 2.000 funcionários.",
+    "Demissão dos 300 funcionários da matriz.",
+    "Demitiu 1.200 funcionários em São Paulo e 900 funcionários no Rio.",
+    "Demissões atingem 300 funcionários em São Paulo e outros 200 funcionários no Rio.",
+    "Demitiu 300 funcionários em São Paulo, 200 funcionários no Rio.",
+    "Demitiu 300 funcionários em São José dos Campos e 200 funcionários em Betim.",
+    "Cortou 300 funcionários no primeiro semestre de 2025 e mais 200 funcionários no segundo.",
+    "Vendeu a filial e demitiu 300 funcionários, além de 200 colaboradores temporários.",
+    "Reduziu custos na matriz de 900 funcionários e mantém 800 funcionários nas filiais.",
+  ])("empregados inconclusivos: %s", (claim) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      "PENDING_QUALIFICATION",
+    );
+  });
+
+  it.each([
+    "Demitiu 300 dos 5.000 funcionários.",
+    "Laid off 300 of its 5,000 employees.",
+    "Cortou 10% dos seus 8.000 funcionários.",
+    "Tem 2.000 funcionários contratados em regime CLT.",
+    "Treinou todos os seus 2.000 funcionários.",
+    "O banco vai distribuir PLR a seus 3.000 funcionários.",
+    "Os 3.000 funcionários serão transferidos para a nova sede.",
+    "Após demissões a empresa está com 1.700 funcionários.",
+    "Após demissões a companhia tinha 1.700 funcionários.",
+    "Reduziu o quadro em 10% e hoje são 1.600 funcionários.",
+    "Vai oferecer plano de saúde aos 3.000 funcionários.",
+    "Acme plans to give all 5,000 employees a bonus.",
+    "Treinou os 2.000 funcionários em LGPD.",
+    "Vai completar 50 anos com 3.000 funcionários.",
+    "Após as demissões restam 1.700 funcionários.",
+    "Após a contratação de executivos conta atualmente com 2.000 colaboradores.",
+  ])("total comprovado continua confirmando: %s", (claim) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      "CONFIRMED",
+    );
+  });
+
+  it.each([
+    "Vai implantar MFA para seus 1.200 usuários internos.",
+    "Contratou 1.200 licenças Microsoft 365.",
+  ])("usuários comprovados: %s", (claim) => {
+    expect(
+      status("Workforce Protector", [
+        fact("Tem 5.000 funcionários."),
+        fact(claim, { sourceUrl: "https://www.exemplo.com.br/u" }),
+      ]).status,
+    ).toBe("CONFIRMED");
+  });
+
+  it.each([
+    ["Vai modernizar seu parque de 80 servidores físicos.", "CONFIRMED"],
+    ["Contratou 80 servidores virtuais na AWS.", "CONFIRMED"],
+    [
+      "Possui 40 servidores físicos e contratou 30 servidores virtuais na AWS.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "Virtualizou o ambiente e hoje tem 30 servidores físicos.",
+      "INSUFFICIENT",
+    ],
+    ["Vai atualizar os 80 servidores físicos do data center.", "CONFIRMED"],
+    [
+      "Após a redução de custos restaram 30 servidores físicos.",
+      "INSUFFICIENT",
+    ],
+    [
+      "Reduziu a latência dos 40 servidores físicos e opera 30 servidores virtuais.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "Cortou custos ao consolidar 40 servidores físicos e 30 servidores virtuais.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["The company will have 60 servers.", "PENDING_QUALIFICATION"],
+    ["80 servidores físicos serão adquiridos.", "PENDING_QUALIFICATION"],
+  ])("servidores: %s", (claim, expected) => {
+    expect(status("Guardicore", [fact(claim)]).status).toBe(expected);
+  });
+
+  it.each([
+    ["WAAP", "Encerrou 2025 com crescimento de 20% no e-commerce."],
+    ["WAAP", "Fechou o ano com R$ 1 bilhão em vendas no e-commerce."],
+    ["WAAP", "Fechou lojas físicas e concentrou as vendas no e-commerce."],
+    ["WAAP", "Vai abrir 10 lojas e já opera e-commerce próprio."],
+    ["WAAP", "Vai lançar novos recursos no portal do cliente atual."],
+    ["WAAP", "Vai implantar login único no portal do cliente."],
+    ["WAAP", "Desativou login por senha no internet banking."],
+    ["WAAP", "Vai implantar checkout expresso em seu e-commerce."],
+    ["WAAP", "Vai lançar e-commerce B2B além da loja virtual atual."],
+    ["WAAP", "Vai lançar marketplace e segue com a loja virtual própria."],
+    ["WAAP", "Vai publicar APIs no portal do cliente já existente."],
+    [
+      "API Security",
+      "Vai lançar portal para divulgar as 300 APIs já publicadas.",
+    ],
+    ["API Security", "Encerrou 2025 com 300 APIs publicadas."],
+    ["API Security", "Vai lançar portal e já publica APIs para parceiros."],
+  ] as const)("%s mantém superfície atual: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("CONFIRMED");
+  });
+
+  it.each([
+    "Lançará e-commerce em 2027.",
+    "O e-commerce foi encerrado em 2025.",
+    "Planeja o lançamento de e-commerce.",
+    "Planeja lançar e-commerce com checkout próprio.",
+  ])("WAAP não confirma: %s", (claim) => {
+    expect(status("WAAP", [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
+  });
+});
