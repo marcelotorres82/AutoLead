@@ -150,6 +150,44 @@ const STOCK_ANCHOR = new RegExp(
   "iu",
 );
 
+/**
+ * Frases inteiras em que o segundo número é, sem dúvida, o quadro atual:
+ * "[A empresa] demitiu 300 funcionários e [hoje] tem 5.000 funcionários." ou
+ * "... e 5.000 funcionários seguem na empresa.". A forma é fechada de propósito:
+ * outro sujeito (rival, filial), local, prazo ou oração a mais deixa pendente.
+ */
+const COMPANY_SUBJECT = String.raw`^\s*(?:(?:a\s+(?:empresa|companhia)|the\s+company)\s+)?`;
+const MOVEMENT_OPENING = new RegExp(
+  `${COMPANY_SUBJECT}(?:(?:vai\\s+)?(?:contratar|demitir)|contratou|admitiu|treinou|capacitou|demitiu|desligou|dispensou|cortou|j[áa]\\s+teve|hired|trained|laid\\s+off|fired|used\\s+to\\s+have)\\s*$`,
+  "iu",
+);
+const CURRENT_TOTAL_LINK =
+  /^\s*,?\s*(?:e|mas|and|but)\s+(?:(?:hoje|agora|atualmente|ainda|now|currently|still)\s+)?(?:tem|possui|emprega|has|employs)\s*$/iu;
+const CURRENT_TOTAL_END =
+  /^\s*(?:(?:no\s+total|ao\s+todo|in\s+total)\s*)?\.?\s*$/iu;
+const REMAINING_LINK = /^\s*,?\s*(?:e|mas|and|but)\s*$/iu;
+const REMAINING_END =
+  /^\s+(?:ainda\s+|still\s+)?(?:seguem|continuam|permanecem|remain)\s+(?:na\s+(?:empresa|companhia)|(?:at|with|in)\s+the\s+company)\s*\.?\s*$/iu;
+
+function isExplicitCurrentTotal(
+  text: string,
+  found: RawObservation[],
+  index: number,
+): boolean {
+  const [movement, total] = found;
+  if (index !== 1 || found.length !== 2 || !movement || !total) return false;
+  if (movement.metric !== "employees" || total.metric !== "employees")
+    return false;
+  if (!["reduction", "flow", "planned"].includes(movement.scope)) return false;
+  if (!MOVEMENT_OPENING.test(text.slice(0, movement.start))) return false;
+  const link = text.slice(movement.end, total.start);
+  const end = text.slice(total.end);
+  return (
+    (CURRENT_TOTAL_LINK.test(link) && CURRENT_TOTAL_END.test(end)) ||
+    (REMAINING_LINK.test(link) && REMAINING_END.test(end))
+  );
+}
+
 type CountScope = "total" | "subset" | "reduction" | "flow" | "planned";
 
 /** O número é o total da empresa, uma parte, uma movimentação ou um plano? */
@@ -233,6 +271,8 @@ type RawObservation = {
   metric: MetricKind;
   negated: boolean;
   scope: CountScope;
+  /** Total atual inequívoco: a movimentação ao lado não o torna parcial. */
+  explicitTotal?: boolean;
   min: number;
   max: number;
   approximate: boolean;
@@ -313,6 +353,10 @@ function findRawObservations(text: string): RawObservation[] {
   found.sort((a, b) => a.start - b.start);
   found.forEach((obs, index) => {
     const previous = found[index - 1];
+    if (obs.scope === "total" && isExplicitCurrentTotal(text, found, index)) {
+      obs.explicitTotal = true;
+      return;
+    }
     if (
       obs.scope === "total" &&
       previous?.metric === obs.metric &&
@@ -354,7 +398,9 @@ export function extractMetricObservations(
           )
           .map((o) => `${o.min}|${o.max}`),
       );
-      const partial = distinctSameMetric.size > 1 || obs.scope === "subset";
+      const partial =
+        !obs.explicitTotal &&
+        (distinctSameMetric.size > 1 || obs.scope === "subset");
       const bounds = {
         min: obs.min,
         max: partial ? Infinity : obs.max,
@@ -474,6 +520,28 @@ const SURFACE_NOT_CURRENT = new RegExp(
   "giu",
 );
 
+/**
+ * "Encerrou o marketplace e as APIs seguem ativas.": só a segunda superfície é
+ * atual. Forma fechada: dono, prazo, ambiente ou ressalva deixam pendente.
+ */
+const OTHER_SURFACE_ACTIVE = new RegExp(
+  `${COMPANY_SUBJECT}(?:encerrou|descontinuou|desativou|fechou|vai\\s+lan[çc]ar|shut\\s+down|discontinued|will\\s+launch)\\s+(?:(?:os?|as?|uma?|seus?|suas?|its|an|the)\\s+)?(${SURFACE_NOUN})\\s+(?:e|mas|and|but)\\s+(?:(?:os?|as?|its|the)\\s+)?(${SURFACE_NOUN})(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?|d[oe]\\s+clientes?|ainda|tamb[ée]m|still))?\\s+(?:seguem?|continuam?|permanecem?|est[áa]|est[ãa]o|remains?|continues?|is|are)\\s+(?:ativ[oa]s?|no\\s+ar|em\\s+(?:opera[çc][ãa]o|produ[çc][ãa]o)|active|live|online)\\s*\\.?\\s*$`,
+  "iu",
+);
+
+/** Ignora hífen e plural: as três primeiras letras distinguem os tipos. */
+const surfaceKind = (noun: string) =>
+  noun.toLowerCase().replace("-", "").slice(0, 3);
+
+/** Parte da alegação que pode comprovar superfície atual. */
+function currentSurfaceText(claim: string): string {
+  const [, ended, active] = OTHER_SURFACE_ACTIVE.exec(claim) ?? [];
+  // "Encerrou a API e a API segue ativa" se contradiz: não comprova.
+  if (ended && active && surfaceKind(ended) !== surfaceKind(active))
+    return active;
+  return claim.replace(SURFACE_NOT_CURRENT, " ");
+}
+
 function evaluateSurfaceProduct(
   product: "WAAP" | "API Security",
   evidence: EvidenceRecord[],
@@ -508,7 +576,7 @@ function evaluateSurfaceProduct(
   const decisive = related.filter(
     (item) =>
       !isDecisiveEvidence(item) &&
-      textRegex.test(item.claim.replace(SURFACE_NOT_CURRENT, " ")),
+      textRegex.test(currentSurfaceText(item.claim)),
   );
   const label =
     product === "WAAP" ? "aplicações web relevantes" : "APIs relevantes";
