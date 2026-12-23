@@ -749,3 +749,135 @@ describe("movimentação, parte e plano não são o total da empresa", () => {
     expect(status("WAAP", [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
   });
 });
+
+describe("total e superfície explícitos ao lado de movimentação (Codex, PR #23)", () => {
+  const users = fact("A companhia tem 1.200 usuários internos.", {
+    sourceUrl: "https://www.exemplo.com.br/usuarios",
+  });
+
+  it.each([
+    [
+      "Demitiu 300 funcionários e 5.000 funcionários seguem na empresa.",
+      "CONFIRMED",
+    ],
+    [
+      "Demitiu 300 funcionários e 1.501 funcionários seguem na empresa.",
+      "CONFIRMED",
+    ],
+    [
+      "Demitiu 300 funcionários e 1.500 funcionários seguem na empresa.",
+      "INSUFFICIENT",
+    ],
+    [
+      "Laid off 300 employees and 5,000 employees remain at the company.",
+      "CONFIRMED",
+    ],
+    ["Treinou 200 funcionários e tem 1.400 funcionários.", "INSUFFICIENT"],
+    [
+      "Contratou 200 funcionários e hoje tem 1.500 funcionários.",
+      "INSUFFICIENT",
+    ],
+    ["Contratou 200 funcionários e hoje tem 1.501 funcionários.", "CONFIRMED"],
+    [
+      "Vai contratar 200 funcionários e tem 1.400 funcionários no total.",
+      "INSUFFICIENT",
+    ],
+    [
+      "Já teve 2.000 funcionários e hoje tem 1.400 funcionários.",
+      "INSUFFICIENT",
+    ],
+  ])("decide pelo total: %s", (claim, expected) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      expected,
+    );
+  });
+
+  it.each([
+    "Demitiu 300 funcionários e 2.000 funcionários no Rio.",
+    "Demitiu 300 funcionários e 2.000 funcionários seguem na empresa até março.",
+    "Demitiu 300 funcionários e 2.000 funcionários seguem em greve.",
+    "Contratou 200 funcionários e tinha 1.400 funcionários.",
+    "Contratou 800 funcionários no Rio e tem 900 funcionários em São Paulo.",
+    "A unidade de Betim contratou 200 funcionários e tem 1.400 funcionários.",
+    "Treinou 200 funcionários e a filial tem 1.400 funcionários.",
+    "Treinou 200 funcionários do parceiro, que tem 1.400 funcionários.",
+    "Treinou 200 funcionários e tem cerca de 1.400 funcionários.",
+    // Achados da revisão independente: sujeito, local ou oração a mais.
+    "O centro de distribuição de Cajamar contratou 200 funcionários e tem 1.400 funcionários.",
+    "Em São Paulo, contratou 200 funcionários e tem 1.400 funcionários.",
+    "Contratou 200 funcionários e, em Minas, tem 1.400 funcionários.",
+    "Contratou 200 funcionários. No Brasil, emprega 1.400 funcionários.",
+    "Comprou a Beta, que contratou 200 funcionários e tem 1.400 funcionários.",
+    "A rival contratou 200 funcionários e tem 1.400 funcionários.",
+    "A rival demitiu 300 funcionários e 5.000 funcionários seguem na empresa.",
+    "The parent laid off 300 employees and 5,000 employees remain at the company.",
+    "Contratou 300 funcionários e outros 1.200 funcionários seguem na empresa.",
+    "Contratou 200 funcionários e tem 1.400 funcionários; o grupo soma 5 mil pessoas.",
+    "Em 2015, demitiu 300 funcionários e 5.000 funcionários seguem na empresa.",
+  ])("continua pendente: %s", (claim) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      "PENDING_QUALIFICATION",
+    );
+  });
+
+  it.each([
+    ["API Security", "Encerrou o marketplace e as APIs seguem ativas."],
+    [
+      "API Security",
+      "Encerrou o marketplace e suas APIs públicas estão no ar.",
+    ],
+    ["API Security", "Shut down its marketplace and the APIs remain active."],
+    ["WAAP", "Encerrou a loja virtual, mas o portal continua ativo."],
+    ["WAAP", "Encerrou a loja virtual mas o portal continua em operação."],
+  ] as const)(
+    "%s confirma a superfície que segue ativa: %s",
+    (product, claim) => {
+      expect(status(product, [fact(claim)]).status).toBe("CONFIRMED");
+    },
+  );
+
+  it.each([
+    ["WAAP", "Encerrou o marketplace e as APIs seguem ativas."],
+    ["WAAP", "Encerrou o e-commerce e a API do e-commerce segue ativa."],
+    ["WAAP", "Encerrou o portal e a API do portal segue ativa."],
+    ["API Security", "Encerrou o marketplace e as APIs."],
+    ["API Security", "Encerrou o marketplace e as APIs não seguem ativas."],
+    ["API Security", "Encerrou o marketplace e as APIs seguem suspensas."],
+    [
+      "API Security",
+      "Encerrou o marketplace e as APIs seguem ativas até março.",
+    ],
+    ["API Security", "Encerrou a API e a API ainda está em produção."],
+    [
+      "API Security",
+      "Encerrou o marketplace e a API segue ativa apenas até março.",
+    ],
+    [
+      "API Security",
+      "Encerrou o marketplace e as APIs continuam ativas, mas serão desligadas em março.",
+    ],
+    [
+      "API Security",
+      "Encerrou o marketplace e a API segue ativa por mais 30 dias.",
+    ],
+    [
+      "API Security",
+      "Vai lançar o portal e a API está disponível apenas em sandbox.",
+    ],
+    [
+      "API Security",
+      "Vai lançar o portal e a API está disponível a partir de março.",
+    ],
+    ["API Security", "Encerrou o marketplace e a API do parceiro segue ativa."],
+    [
+      "API Security",
+      "A concorrente encerrou o marketplace e as APIs seguem ativas.",
+    ],
+    ["API Security", "Encerrou o marketplace e a API talvez continue ativa."],
+    ["WAAP", "Vai lançar o marketplace e o portal está no ar em janeiro."],
+    ["WAAP", "Encerrou o marketplace e o portal da concorrente segue ativo."],
+    ["WAAP", "Encerrou a API e a API de checkout segue ativa."],
+  ] as const)("%s não confirma: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
+  });
+});
