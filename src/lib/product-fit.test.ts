@@ -848,6 +848,9 @@ describe("total e superfície explícitos ao lado de movimentação (Codex, PR #
       "Encerrou o marketplace e as APIs seguem ativas até março.",
     ],
     ["API Security", "Encerrou a API e a API ainda está em produção."],
+    ["API Security", "Encerrou a API e as APIs seguem ativas."],
+    ["WAAP", "Encerrou o e-commerce e o ecommerce segue ativo."],
+    ["WAAP", "Encerrou a aplicação web e as aplicações web seguem ativas."],
     [
       "API Security",
       "Encerrou o marketplace e a API segue ativa apenas até março.",

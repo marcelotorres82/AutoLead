@@ -529,11 +529,16 @@ const OTHER_SURFACE_ACTIVE = new RegExp(
   "iu",
 );
 
+/** Ignora hífen e plural: as três primeiras letras distinguem os tipos. */
+const surfaceKind = (noun: string) =>
+  noun.toLowerCase().replace("-", "").slice(0, 3);
+
 /** Parte da alegação que pode comprovar superfície atual. */
 function currentSurfaceText(claim: string): string {
   const [, ended, active] = OTHER_SURFACE_ACTIVE.exec(claim) ?? [];
   // "Encerrou a API e a API segue ativa" se contradiz: não comprova.
-  if (active && ended?.toLowerCase() !== active.toLowerCase()) return active;
+  if (ended && active && surfaceKind(ended) !== surfaceKind(active))
+    return active;
   return claim.replace(SURFACE_NOT_CURRENT, " ");
 }
 
