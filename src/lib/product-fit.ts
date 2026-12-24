@@ -144,6 +144,59 @@ const SUBSET_AFTER =
 const LIST_LINK =
   /^(?:\s+(?:em|no|na|in|at)\s+\p{L}+(?:\s+\p{L}+){0,2})?\s*,?\s*(?:e|and)(?:\s+(?:outr[oa]s|mais|another))*\s*$/iu;
 
+/**
+ * Outra empresa citada no trecho. Sem flag "i": nomes próprios dependem da
+ * maiúscula. "Cliente" fica de fora porque, em estudo de caso de fornecedor,
+ * costuma ser a própria empresa pesquisada.
+ */
+const RIVAL = String.raw`(?:empresa\s+)?(?:rival|rivais|concorrentes?|competitor)`;
+const PARTNER = String.raw`(?:empresa\s+)?(?:parceir[oa]s?|fornecedor(?:as?|es)?|partner|supplier|vendor)`;
+const PROPER_NAME = String.raw`(?:\s+\p{Lu}[\p{L}\d]*){0,3}`;
+const DETERMINER = String.raw`(?:[Aa]|[Oo]|[Uu]ma?|[Ss]ua|[Ss]eu|[Tt]he|[Ii]ts)\s+(?:principal\s+|maior\s+|main\s+)?`;
+/**
+ * Parceiro e fornecedor só sem nome: "a fornecedora Acme" pode ser a própria
+ * empresa pesquisada.
+ */
+const THIRD_PARTY_NAME = String.raw`${DETERMINER}(?:${RIVAL}${PROPER_NAME}|${PARTNER})`;
+/**
+ * Terceiro como sujeito: abre a oração ou é retomado por "que". Em "depois de
+ * comprar a rival tem 1.400", o sujeito é a empresa.
+ */
+const thirdPartySubject = (name: string) =>
+  String.raw`(?:(?:^|[.;,]\s*|(?<!\p{L})(?:e|mas|enquanto|and|but|while|[Ee]nquanto|[Ww]hile)\s+)${name}|(?<!\p{L})(?:[Dd])?${name},?\s+(?:que|which))(?:\s+(?:hoje|j[áa]|atualmente|tamb[ée]m|now|currently|also))?`;
+/** "A rival tem 1.400": colado ao número, senão o sujeito pode ser outro. */
+const THIRD_PARTY_BEFORE = new RegExp(
+  `${thirdPartySubject(THIRD_PARTY_NAME)}\\s+(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta(?:\\s+hoje)?\\s+com|soma|has|had|employs|operates)(?:\\s+(?:hoje|atualmente))?\\s*$`,
+  "u",
+);
+/** "1.400 funcionários da rival". */
+const ownedBy = (owner: string) =>
+  new RegExp(
+    `^\\s+(?:d[ao]s?|de\\s+uma?|of)\\s+(?:sua\\s+|seu\\s+|its\\s+|the\\s+|a\\s+)?${owner}(?!\\p{L})`,
+    "u",
+  );
+const RIVAL_OWNER = ownedBy(RIVAL);
+/** Não vale para servidores: "80 servidores do fornecedor Dell" são da empresa. */
+const PARTNER_OWNER = ownedBy(PARTNER);
+/**
+ * Estados e grandes cidades. Lista fechada: "Na Acme, são 1.400" é a empresa, e
+ * "no Brasil" continua valendo como total da operação pesquisada.
+ */
+const REGION = String.raw`(?:S[ãa]o\s+Paulo|Rio(?:\s+de\s+Janeiro|\s+Grande\s+do\s+(?:Sul|Norte))?|Minas(?:\s+Gerais)?|Belo\s+Horizonte|Esp[íi]rito\s+Santo|Vit[óo]ria|Paran[áa]|Curitiba|Santa\s+Catarina|Florian[óo]polis|Joinville|Porto\s+Alegre|Bahia|Salvador|Sergipe|Aracaju|Alagoas|Macei[óo]|Pernambuco|Recife|Para[íi]ba|Jo[ãa]o\s+Pessoa|Cear[áa]|Fortaleza|Piau[íi]|Teresina|Maranh[ãa]o|S[ãa]o\s+Lu[íi]s|Par[áa]|Bel[ée]m|Amap[áa]|Macap[áa]|Amazonas|Manaus|Roraima|Boa\s+Vista|Rond[ôo]nia|Porto\s+Velho|Acre|Rio\s+Branco|Tocantins|Palmas|Goi[áa]s|Goi[âa]nia|Distrito\s+Federal|Bras[íi]lia|Mato\s+Grosso(?:\s+do\s+Sul)?|Cuiab[áa]|Campo\s+Grande|Campinas|Guarulhos|Osasco|Barueri|Betim|Contagem|Uberl[âa]ndia)`;
+/** "Em São Paulo, [a empresa] tem 1.400": abre a frase e vai até o número. */
+const REGION_BEFORE = new RegExp(
+  `(?:^|[.;]\\s*)(?:[Ee]m|[Nn][oa]|[Ii]n)\\s+${REGION},?\\s+(?:(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}[\\p{L}\\d]*)\\s+)?(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta\\s+com|s[ãa]o|has|employs|operates)\\s*$`,
+  "u",
+);
+/**
+ * "Tem 1.400 funcionários em São Paulo". "Na Bahia Mineração" é nome de empresa
+ * e "sua única sede" cobre a empresa inteira.
+ */
+const REGION_AFTER = new RegExp(
+  `^\\s+(?:em|n[oa]|in)\\s+${REGION}(?!\\p{L})(?!\\s+\\p{Lu})(?!,?\\s+(?:sua|its)\\s+(?:[úu]nica|only))`,
+  "u",
+);
+
 /** Verbo de total colado ao número: "... e tem 1.400 funcionários". */
 const STOCK_ANCHOR = new RegExp(
   `${WORD_START}(?:tem|tinha|possui|mant[ée]m|emprega|opera|restam|restaram|s[ãa]o|com|has|employs|operates)\\s*$`,
@@ -188,7 +241,8 @@ function isExplicitCurrentTotal(
   );
 }
 
-type CountScope = "total" | "subset" | "reduction" | "flow" | "planned";
+type CountScope =
+  "total" | "subset" | "reduction" | "flow" | "planned" | "thirdParty";
 
 /** O número é o total da empresa, uma parte, uma movimentação ou um plano? */
 function countScope(
@@ -200,6 +254,12 @@ function countScope(
   const before = text.slice(Math.max(0, start - 100), start);
   const after = text.slice(end);
   const addition: CountScope = metric === "employees" ? "flow" : "subset";
+  if (
+    RIVAL_OWNER.test(after) ||
+    (metric !== "servers" && PARTNER_OWNER.test(after)) ||
+    THIRD_PARTY_BEFORE.test(before)
+  )
+    return "thirdParty";
   if (PLANNED_AFTER.test(after) || PLANNED.test(before)) return "planned";
   if (REDUCTION_AFTER.test(after) || REDUCTION.test(before)) return "reduction";
   if (FORMER_TOTAL.test(before)) return "flow";
@@ -208,7 +268,9 @@ function countScope(
   if (
     SUBSET_AFTER.test(after) ||
     SUBSET_VERB.test(before) ||
-    SUBSET_SITE.test(before)
+    SUBSET_SITE.test(before) ||
+    REGION_AFTER.test(after) ||
+    REGION_BEFORE.test(before)
   )
     return "subset";
   return "total";
@@ -358,8 +420,13 @@ function findRawObservations(text: string): RawObservation[] {
       return;
     }
     if (
-      obs.scope === "total" &&
-      previous?.metric === obs.metric &&
+      previous &&
+      // "Demitiu 300 funcionários e 2.000 funcionários no Rio": o local torna o
+      // número parcial, mas ele continua sendo item da lista de demissões.
+      (obs.scope === "total" ||
+        (obs.scope === "subset" && REGION_AFTER.test(text.slice(obs.end)))) &&
+      // O dono vale para a lista toda: "a rival tem 900 VMs e 80 servers".
+      (previous.metric === obs.metric || previous.scope === "thirdParty") &&
       LIST_LINK.test(text.slice(previous.end, obs.start))
     )
       obs.scope = previous.scope;
@@ -390,6 +457,7 @@ export function extractMetricObservations(
             // ser outro item da lista de demissões e não reprova a empresa.
             (o) =>
               o.metric === obs.metric &&
+              (o === obs || o.scope !== "thirdParty") &&
               !(
                 o.scope === "reduction" &&
                 (obs.start < o.start ||
@@ -414,6 +482,9 @@ export function extractMetricObservations(
       else if (obs.scope === "flow" || obs.scope === "reduction")
         ignoredReason =
           "Número de movimentação ou total antigo (demissão, contratação, desativação), não o total atual da empresa.";
+      else if (obs.scope === "thirdParty")
+        ignoredReason =
+          "Número de outra empresa (concorrente, parceiro ou fornecedor).";
       else if (obs.scope === "planned")
         ignoredReason = "Número planejado ou projetado; ainda não é fato.";
       else if (wrongEntity)
@@ -529,6 +600,33 @@ const OTHER_SURFACE_ACTIVE = new RegExp(
   "iu",
 );
 
+/**
+ * Superfície de outra empresa. "Portal do parceiro" e "portal do fornecedor"
+ * são da própria empresa; "API do parceiro" não. "API para parceiros" também é
+ * própria e não casa.
+ */
+const THIRD_PARTY_SURFACE = new RegExp(
+  `(?:${SURFACE_NOUN}\\s+(?:\\p{L}+\\s+)?(?:d[ao]s?|de\\s+uma?)\\s+(?:sua\\s+|seu\\s+)?${RIVAL}|(?<!\\p{L})apis?\\s+(?:p[úu]blicas?\\s+)?(?:d[ao]s?|de\\s+uma?)\\s+(?:sua\\s+|seu\\s+)?${PARTNER}|${RIVAL}['’]s\\s+${SURFACE_NOUN}|${PARTNER}['’]s\\s+apis?)s?(?!\\p{L})`,
+  "giu",
+);
+/**
+ * "A concorrente opera e-commerce ...", até a frase voltar para a empresa. Só
+ * concorrente: "o parceiro vende no marketplace da empresa" comprova a dela.
+ */
+const THIRD_PARTY_CLAUSE = new RegExp(
+  `${thirdPartySubject(`${DETERMINER}${RIVAL}${PROPER_NAME}`)}\\s+(?:tem|possui|mant[ée]m|opera|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|has|operates|offers|launched|publishes)(?!\\p{L})(?![^.;\\n]*(?:\\s(?:da|na)\\s+(?:empresa|companhia)|company['’]s))(?:(?!,?\\s+(?:e|mas|por[ée]m|j[áa]|enquanto|and|but|while)\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu})|,?\\s+(?:but|while|and)\\s+\\p{Lu}|,\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}))[^.;\\n])*`,
+  "gu",
+);
+/**
+ * Só em ambiente de teste: ainda não é superfície exposta em produção. "Em
+ * testes de carga" e "em sandbox e em produção" falam de algo já no ar.
+ */
+const TEST_ENVIRONMENT = String.raw`(?:em|n[oa]|in)\s+(?:(?:um\s+)?ambiente\s+de\s+|fase\s+de\s+|a\s+)?(?:sandbox|homologa[çc][ãa]o|testes?|staging)(?!\p{L})(?!\s+de\s)(?!(?:(?!\s(?:n[ãa]o|sem|not|no|without)\s)[^.;\n])*(?:produ[çc][ãa]o|production))`;
+const TEST_ONLY_SURFACE = new RegExp(
+  `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?,?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|available)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+(?:ainda\\s+|still\\s+)?)${TEST_ENVIRONMENT}`,
+  "giu",
+);
+
 /** Ignora hífen e plural: as três primeiras letras distinguem os tipos. */
 const surfaceKind = (noun: string) =>
   noun.toLowerCase().replace("-", "").slice(0, 3);
@@ -539,7 +637,13 @@ function currentSurfaceText(claim: string): string {
   // "Encerrou a API e a API segue ativa" se contradiz: não comprova.
   if (ended && active && surfaceKind(ended) !== surfaceKind(active))
     return active;
-  return claim.replace(SURFACE_NOT_CURRENT, " ");
+  // Encerradas e planejadas saem primeiro: em "encerrou a API da rival e a API
+  // própria", apagar antes o objeto do verbo faria a segunda parecer atual.
+  return claim
+    .replace(SURFACE_NOT_CURRENT, " ")
+    .replace(THIRD_PARTY_CLAUSE, " ")
+    .replace(THIRD_PARTY_SURFACE, " ")
+    .replace(TEST_ONLY_SURFACE, " ");
 }
 
 function evaluateSurfaceProduct(

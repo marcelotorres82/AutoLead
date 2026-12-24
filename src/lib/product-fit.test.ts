@@ -884,3 +884,159 @@ describe("total e superfície explícitos ao lado de movimentação (Codex, PR #
     expect(status(product, [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
   });
 });
+
+describe("dado de outra empresa, região ou ambiente de teste (#4)", () => {
+  const users = fact("A companhia tem 1.200 usuários internos.", {
+    sourceUrl: "https://www.exemplo.com.br/usuarios",
+  });
+
+  it.each([
+    "A rival tem 1.400 funcionários.",
+    "A rival tem 5.000 funcionários.",
+    "A concorrente Beta Foods emprega 5.000 funcionários.",
+    "Comprou a rival Beta, que tem 5.000 funcionários.",
+    "Os 5.000 funcionários da concorrente entraram em greve.",
+    "The competitor has 1,400 employees.",
+    "Em São Paulo, tem 1.400 funcionários.",
+    "Em Minas Gerais, a empresa tem 1.500 funcionários.",
+    "A empresa tem 1.400 funcionários em São Paulo.",
+  ])("Workforce Protector fica pendente: %s", (claim) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      "PENDING_QUALIFICATION",
+    );
+  });
+
+  it.each([
+    ["Em São Paulo, tem 1.501 funcionários.", "CONFIRMED"],
+    ["Com sede em São Paulo, tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["No Brasil, tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["Na Acme, são 1.400 funcionários.", "INSUFFICIENT"],
+    ["Superou a rival e tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["Maior que a concorrente, tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["A Acme, parceira da Beta, tem 5.000 funcionários.", "CONFIRMED"],
+  ])("o total da empresa continua decidindo: %s", (claim, expected) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      expected,
+    );
+  });
+
+  it("dado da rival não conflita com o da empresa e explica o motivo", () => {
+    const rival = fact("A rival tem 1.400 funcionários.");
+    expect(
+      status("Workforce Protector", [
+        rival,
+        fact("A empresa tem 5.000 funcionários."),
+        users,
+      ]).status,
+    ).toBe("CONFIRMED");
+    expect(extractMetricObservations([rival])[0]).toMatchObject({
+      decisive: false,
+      ignoredReason: expect.stringMatching(/outra empresa/),
+    });
+  });
+
+  it.each([
+    ["A rival opera 80 servidores físicos.", "PENDING_QUALIFICATION"],
+    [
+      "A rival tem 900 funcionários e 80 servidores físicos.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["Opera 49 servidores físicos em Curitiba.", "PENDING_QUALIFICATION"],
+    ["Opera 50 servidores físicos em Curitiba.", "CONFIRMED"],
+  ])("Guardicore: %s", (claim, expected) => {
+    expect(status("Guardicore", [fact(claim)]).status).toBe(expected);
+  });
+
+  it.each([
+    ["API Security", "A API do parceiro segue ativa."],
+    ["API Security", "Consome as APIs dos fornecedores."],
+    ["API Security", "The partner's API is live."],
+    ["API Security", "A API está disponível apenas em sandbox."],
+    ["API Security", "As APIs estão em homologação."],
+    [
+      "API Security",
+      "Publicou APIs, disponíveis somente em ambiente de testes.",
+    ],
+    ["API Security", "The API is only available in sandbox."],
+    ["WAAP", "O e-commerce da concorrente cresceu 20%."],
+    ["WAAP", "A concorrente opera e-commerce, portal e marketplace."],
+  ] as const)("%s não confirma: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    ["API Security", "Publica APIs para parceiros."],
+    ["API Security", "Oferece API de parceiros com 300 integrações."],
+    ["API Security", "A API está disponível em sandbox e produção."],
+    ["API Security", "Tem API em produção e consome a API do parceiro."],
+    ["WAAP", "O portal do fornecedor recebe 2 mil acessos por dia."],
+    ["WAAP", "A concorrente tem portal, mas a empresa opera e-commerce."],
+    ["WAAP", "Enquanto a rival tem lojas, a Acme opera e-commerce."],
+  ] as const)("%s mantém superfície própria: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("CONFIRMED");
+  });
+
+  // Achados da revisão independente.
+  it.each([
+    ["A fornecedora Acme tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["Depois de comprar a rival tem 1.400 funcionários.", "INSUFFICIENT"],
+    [
+      "Após incorporar a concorrente Beta tem 1.400 funcionários.",
+      "INSUFFICIENT",
+    ],
+    ["São 1.400 funcionários na Bahia Mineração.", "INSUFFICIENT"],
+    ["No Natal, tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["Tem 1.400 funcionários em São Paulo, sua única sede.", "INSUFFICIENT"],
+    [
+      "A rival tem 5.000 funcionários, mas a empresa tem 1.400 funcionários.",
+      "INSUFFICIENT",
+    ],
+    ["A rival tem hoje 5.000 funcionários.", "PENDING_QUALIFICATION"],
+    ["A rival conta hoje com 5.000 funcionários.", "PENDING_QUALIFICATION"],
+  ])("sujeito e local corretos: %s", (claim, expected) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      expected,
+    );
+  });
+
+  it.each([
+    ["Usa 80 servidores físicos do fornecedor Dell.", "CONFIRMED"],
+    ["Usa 30 servidores físicos do fornecedor Dell.", "INSUFFICIENT"],
+    ["80 servidores físicos da rival pararam.", "PENDING_QUALIFICATION"],
+  ])("fabricante não é dono do servidor: %s", (claim, expected) => {
+    expect(status("Guardicore", [fact(claim)]).status).toBe(expected);
+  });
+
+  it.each([
+    ["API Security", "Encerrou a API da rival e a API própria."],
+    ["API Security", "Desativou a API do fornecedor e a API própria."],
+    ["API Security", "Vai lançar a API do parceiro e a API própria."],
+    [
+      "API Security",
+      "Will launch the API only in sandbox and the developer portal.",
+    ],
+    ["WAAP", "Encerrou o e-commerce da rival e o marketplace."],
+    ["API Security", "Usa a API de um parceiro."],
+    ["API Security", "A API ainda está em homologação."],
+    ["API Security", "A API só está disponível em sandbox."],
+    ["API Security", "A API está em sandbox e ainda não foi para produção."],
+  ] as const)("%s continua sem confirmar: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    ["WAAP", "O parceiro vende no marketplace da empresa."],
+    ["API Security", "O parceiro tem acesso à API da empresa."],
+    ["API Security", "The partner has access to the company's API."],
+    ["WAAP", "A rival tem lojas físicas, mas a Acme opera e-commerce."],
+    ["WAAP", "The competitor has stores, but Acme operates e-commerce."],
+    ["WAAP", "A rival tem lojas, mas o e-commerce da empresa cresce."],
+    ["API Security", "Após comprar a rival oferece API pública aos lojistas."],
+    ["API Security", "A fornecedora Acme oferece API de integração."],
+    ["API Security", "A API está em sandbox e também em produção."],
+    ["API Security", "A API está em testes de carga em produção."],
+    ["WAAP", "O marketplace está em teste de estresse para a Black Friday."],
+  ] as const)("%s continua confirmando: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("CONFIRMED");
+  });
+});
