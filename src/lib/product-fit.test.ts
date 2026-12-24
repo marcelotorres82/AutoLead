@@ -1039,4 +1039,34 @@ describe("dado de outra empresa, região ou ambiente de teste (#4)", () => {
   ] as const)("%s continua confirmando: %s", (product, claim) => {
     expect(status(product, [fact(claim)]).status).toBe("CONFIRMED");
   });
+
+  // Achados do Codex no PR #25.
+  it.each([
+    "The competitor's workforce is 5,000 employees.",
+    "The rival’s 5,000 employees went on strike.",
+    "O quadro da rival é de 5.000 funcionários.",
+  ])("quadro da concorrente em forma possessiva: %s", (claim) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      "PENDING_QUALIFICATION",
+    );
+  });
+
+  it("quadro próprio em forma possessiva continua decidindo", () => {
+    const claim = "The company's workforce is 5,000 employees.";
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      "CONFIRMED",
+    );
+  });
+
+  it.each([
+    ["A API está exposta apenas em sandbox.", "PENDING_QUALIFICATION"],
+    [
+      "As APIs estão publicadas somente em homologação.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["The API is exposed only in staging.", "PENDING_QUALIFICATION"],
+    ["A API está exposta em sandbox e em produção.", "CONFIRMED"],
+  ])("API exposta só em teste: %s", (claim, expected) => {
+    expect(status("API Security", [fact(claim)]).status).toBe(expected);
+  });
 });

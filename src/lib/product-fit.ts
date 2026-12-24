@@ -169,6 +169,11 @@ const THIRD_PARTY_BEFORE = new RegExp(
   `${thirdPartySubject(THIRD_PARTY_NAME)}\\s+(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta(?:\\s+hoje)?\\s+com|soma|has|had|employs|operates)(?:\\s+(?:hoje|atualmente))?\\s*$`,
   "u",
 );
+/** "The competitor's workforce is 5,000", "o quadro da rival é de 5.000". */
+const RIVAL_POSSESSIVE_BEFORE = new RegExp(
+  `(?<!\\p{L})(?:${RIVAL}${PROPER_NAME}['’]s(?:\\s+(?:total\\s+)?(?:workforce|headcount|staff)\\s+(?:is|has|of|totals|reached))?|(?:quadro|efetivo)\\s+d[ao]\\s+${RIVAL}${PROPER_NAME}\\s+(?:[ée]\\s+de|tem|soma|conta\\s+com))\\s*$`,
+  "u",
+);
 /** "1.400 funcionários da rival". */
 const ownedBy = (owner: string) =>
   new RegExp(
@@ -257,7 +262,8 @@ function countScope(
   if (
     RIVAL_OWNER.test(after) ||
     (metric !== "servers" && PARTNER_OWNER.test(after)) ||
-    THIRD_PARTY_BEFORE.test(before)
+    THIRD_PARTY_BEFORE.test(before) ||
+    RIVAL_POSSESSIVE_BEFORE.test(before)
   )
     return "thirdParty";
   if (PLANNED_AFTER.test(after) || PLANNED.test(before)) return "planned";
@@ -623,7 +629,7 @@ const THIRD_PARTY_CLAUSE = new RegExp(
  */
 const TEST_ENVIRONMENT = String.raw`(?:em|n[oa]|in)\s+(?:(?:um\s+)?ambiente\s+de\s+|fase\s+de\s+|a\s+)?(?:sandbox|homologa[çc][ãa]o|testes?|staging)(?!\p{L})(?!\s+de\s)(?!(?:(?!\s(?:n[ãa]o|sem|not|no|without)\s)[^.;\n])*(?:produ[çc][ãa]o|production))`;
 const TEST_ONLY_SURFACE = new RegExp(
-  `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?,?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|available)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+(?:ainda\\s+|still\\s+)?)${TEST_ENVIRONMENT}`,
+  `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?,?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|expost[oa]s?|publicad[oa]s?|available|exposed|published)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+(?:ainda\\s+|still\\s+)?)${TEST_ENVIRONMENT}`,
   "giu",
 );
 
