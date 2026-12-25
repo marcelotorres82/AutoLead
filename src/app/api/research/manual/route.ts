@@ -5,6 +5,7 @@ import { enqueueResearch } from "@/lib/enqueue-research";
 import { demoMode } from "@/lib/env";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { runDailyResearch } from "@/lib/research";
+import { SearchQuotaExceededError } from "@/lib/search-quota";
 import { requestOriginValid } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -84,7 +85,7 @@ export async function POST(request: Request) {
             ? error.message
             : "Falha ao executar pesquisa pública",
       },
-      { status: 502 },
+      { status: error instanceof SearchQuotaExceededError ? 429 : 502 },
     );
   }
 }

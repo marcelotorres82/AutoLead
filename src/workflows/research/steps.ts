@@ -1,4 +1,5 @@
 import { FatalError, RetryableError } from "workflow";
+import { SearchQuotaExceededError } from "@/lib/search-quota";
 import { runDailyResearch } from "@/lib/research";
 import { notifyTelegramResearchResult } from "@/lib/telegram";
 
@@ -28,7 +29,8 @@ export async function executeResearchStep(
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("incompletas") || message.includes("Nenhum provedor"))
+    if (error instanceof SearchQuotaExceededError ||
+      message.includes("incompletas") || message.includes("Nenhum provedor"))
       throw new FatalError(message);
     throw new RetryableError(message, { retryAfter: "10s" });
   }

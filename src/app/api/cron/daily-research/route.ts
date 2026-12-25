@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { enqueueResearch } from "@/lib/enqueue-research";
 import { env, demoMode } from "@/lib/env";
 import { cronAuthorized, runDailyResearch } from "@/lib/research";
+import { SearchQuotaExceededError } from "@/lib/search-quota";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 export async function GET(request: Request) {
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
         status: "failed",
         error: error instanceof Error ? error.message : "Erro inesperado",
       },
-      { status: 503 },
+      { status: error instanceof SearchQuotaExceededError ? 429 : 503 },
     );
   }
 }

@@ -17,6 +17,7 @@ import {
 import { recordAuditLog } from "@/lib/audit-log";
 import { dateInSaoPaulo, type Solution } from "@/lib/domain";
 import { enqueueResearch } from "@/lib/enqueue-research";
+import { researchSearchesSql } from "@/lib/search-quota";
 import { env, integrationStatus } from "@/lib/env";
 import {
   calculateEvidenceFirstScores,
@@ -117,12 +118,8 @@ export async function getGlobalUsageMetrics(): Promise<{
           ),
         ),
       db
-        .select({
-          searches: sql<number>`coalesce(sum(${researchRuns.searchCount}), 0)::int`,
-          runs: sql<number>`count(*)::int`,
-        })
-        .from(researchRuns)
-        .where(eq(researchRuns.runDate, todayStr)),
+        .select({ searches: researchSearchesSql(todayStr) })
+        .from(sql`(select 1) as uma_linha`),
       db
         .select({
           cost: sql<number>`coalesce(sum(${agentTasks.estimatedCost}::numeric), 0)::float`,
