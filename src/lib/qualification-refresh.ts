@@ -20,8 +20,12 @@ import { MultiSearchProvider } from "@/lib/providers/multi-search";
 import { fallbackAiProvider, hasAiProvider } from "@/lib/providers/ai-chain";
 import { sanitizeSearchResult } from "@/lib/external-content";
 import { normalizeDomain } from "@/lib/domain";
+import { recordRunSearches } from "@/lib/search-quota";
 /** Refresh all business evidence, not just the public site's framework fingerprints. */
-export async function refreshCompanyQualification(companyId: string) {
+export async function refreshCompanyQualification(
+  companyId: string,
+  runId: string,
+) {
   // Exa é opcional: sem chave, usa a busca pública gratuita.
   if (!hasAiProvider())
     throw new Error(
@@ -50,6 +54,7 @@ export async function refreshCompanyQualification(companyId: string) {
     `${name} expansão contratação fusão novos contratos ${year}`,
     `${name} plano estratégia tecnologia IA ${policy.targetYear}`,
   ];
+  await recordRunSearches(runId, queries.length);
   const batches = await Promise.allSettled(
     queries.map((q) => search.search(q, 10)),
   );

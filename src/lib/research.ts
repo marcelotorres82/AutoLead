@@ -50,12 +50,13 @@ import {
   failResearchStage,
   startResearchStage,
 } from "@/lib/research-stage-repository";
+import { PLANNED_SEARCHES, recordRunSearches } from "@/lib/search-quota";
 import { safeCompareSecrets } from "@/lib/security";
 
 const running = new Set<string>();
 
 /** Limite de buscas por rodada (cota gratuita dos provedores). */
-const maxQueriesPerRun = 8;
+const maxQueriesPerRun = PLANNED_SEARCHES.companies;
 
 export function cronAuthorized(header: string | null, secret?: string) {
   if (!secret || !header) return false;
@@ -836,6 +837,7 @@ export async function runDailyResearch(
       },
     });
     activeStageId = searchStage.id;
+    await recordRunSearches(runId, queries.length);
     const searches: PromiseSettledResult<SearchResult[]>[] = [];
     for (let offset = 0; offset < queries.length; offset += 4) {
       const batch = queries.slice(offset, offset + 4);
@@ -892,10 +894,8 @@ export async function runDailyResearch(
       }
     }
 
-    if (!uniqueResults.length) {
-      await db.update(researchRuns).set({ searchCount: queries.length }).where(eq(researchRuns.id, runId));
+    if (!uniqueResults.length)
       throw new Error("Busca pública sem fontes. " + errors.join(" | ").slice(0, 600));
-    }
     await completeResearchStage(searchStage.id, {
       outputReference: `sources:${uniqueResults.length}`,
       metadata: {
@@ -1042,7 +1042,6 @@ export async function runDailyResearch(
         status: "completed",
         provider: providerName,
         model: selectedAi.model,
-        searchCount: queries.length,
         inputTokens: estimatedInputTokens,
         outputTokens: estimatedOutputTokens,
         durationMs,

@@ -35,6 +35,7 @@ vi.mock("@/lib/providers/telegram", () => ({
 }));
 
 const { handleTelegramText } = await import("@/lib/telegram");
+const { SearchQuotaExceededError } = await import("@/lib/search-quota");
 
 describe("handleTelegramText /pesquisar", () => {
   beforeEach(() => {
@@ -69,5 +70,27 @@ describe("handleTelegramText /pesquisar", () => {
       "telegram-43",
       undefined,
     );
+  });
+
+  it("sem quota, avisa e encerra em vez de pedir reenvio", async () => {
+    enqueueResearchMock.mockRejectedValue(
+      new SearchQuotaExceededError(44, 48, 8),
+    );
+
+    await handleTelegramText("1", "/pesquisar geral", 44);
+
+    expect(sendTelegramMessageMock).toHaveBeenCalledTimes(1);
+    expect(sendTelegramMessageMock.mock.calls[0][1]).toContain("44/48");
+    expect(sendTelegramMessageMock.mock.calls[0][1]).not.toContain(
+      "Pesquisa iniciada",
+    );
+  });
+
+  it("outros erros continuam subindo para o webhook reenviar", async () => {
+    enqueueResearchMock.mockRejectedValue(new Error("banco fora"));
+
+    await expect(
+      handleTelegramText("1", "/pesquisar geral", 45),
+    ).rejects.toThrow("banco fora");
   });
 });

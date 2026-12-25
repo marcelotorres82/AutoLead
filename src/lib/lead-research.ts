@@ -15,6 +15,7 @@ import { MultiSearchProvider } from "@/lib/providers/multi-search";
 import type { SearchResult } from "@/lib/providers/types";
 import { mergeSearchResults } from "@/lib/research";
 import { updateResearchRunMetadata } from "@/lib/research-run-repository";
+import { recordRunSearches } from "@/lib/search-quota";
 
 export async function runLeadResearch(runId: string, companyId: string) {
   const started = Date.now();
@@ -50,6 +51,7 @@ export async function runLeadResearch(runId: string, companyId: string) {
 
     const queries = buildLeadSearchQueries(context);
     const searchProvider = new MultiSearchProvider();
+    await recordRunSearches(runId, queries.length);
     const searches = await Promise.allSettled(
       queries.map((query) => searchProvider.search(query, 12)),
     );
@@ -120,7 +122,6 @@ export async function runLeadResearch(runId: string, companyId: string) {
         status: "completed",
         provider: providerName,
         model: modelName,
-        searchCount: queries.length,
         foundCount: persisted.created,
         duplicateCount: persisted.duplicateCount,
         errors: [...errors, ...providerErrors],

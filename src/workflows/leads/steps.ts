@@ -1,4 +1,5 @@
 import { FatalError, RetryableError } from "workflow";
+import { SearchQuotaExceededError } from "@/lib/search-quota";
 import { runLeadResearch } from "@/lib/lead-research";
 
 export async function executeLeadResearchStep(
@@ -11,6 +12,7 @@ export async function executeLeadResearchStep(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (
+      error instanceof SearchQuotaExceededError ||
       message.includes("incompletas") ||
       message.includes("Nenhum provedor") ||
       message.includes("precisa estar aprovada") ||
