@@ -1241,4 +1241,37 @@ describe("concorrentes no plural, cidades e API em homologação (#4)", () => {
   ] as const)("%s em homologação: %s", (product, claim, expected) => {
     expect(status(product, [fact(claim)]).status).toBe(expected);
   });
+
+  // Achado do Codex no PR #27.
+  it.each([
+    [
+      "A API para bancos e parceiros está em homologação.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "A API de pagamentos e cobranças está em homologação.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "A API para bancos, lojistas e parceiros está em sandbox.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["The API for banks and partners is in staging.", "PENDING_QUALIFICATION"],
+    [
+      "A API para bancos e parceiros está em sandbox e em produção.",
+      "CONFIRMED",
+    ],
+    ["Publica APIs para bancos e portal está em homologação.", "CONFIRMED"],
+    [
+      "As APIs para fintechs estão no ar, com ambiente em sandbox.",
+      "CONFIRMED",
+    ],
+    [
+      "A API de integração com bancos está em homologação.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["Publica APIs para bancos, o app está em homologação.", "CONFIRMED"],
+  ])("complemento em lista: %s", (claim, expected) => {
+    expect(status("API Security", [fact(claim)]).status).toBe(expected);
+  });
 });

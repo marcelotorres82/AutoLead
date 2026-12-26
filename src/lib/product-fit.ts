@@ -648,8 +648,12 @@ const THIRD_PARTY_CLAUSE = new RegExp(
  * testes de carga" e "em sandbox e em produção" falam de algo já no ar.
  */
 const TEST_ENVIRONMENT = String.raw`(?:em|n[oa]|in)\s+(?:(?:um\s+)?ambiente\s+de\s+|fase\s+de\s+|a\s+)?(?:sandbox|homologa[çc][ãa]o|testes?|staging)(?!\p{L})(?!\s+(?:de\s|A\/B))(?!(?:(?!\s(?:n[ãa]o|sem|not|no|without)\s)[^.;\n])*(?:produ[çc][ãa]o|production))`;
-/** "A API de pagamentos", "o portal do cliente final". */
-const SURFACE_COMPLEMENT = String.raw`(?:\s+(?:de|d[ao]s?|para|for)(?:\s+(?!(?:e|que|cuj[oa]s?|onde|enquanto|mas|quando|and|but|which|while|where|whose)\s)\p{L}+){1,4}?)?`;
+/**
+ * "A API de pagamentos", "a API para clientes, bancos e parceiros". Com artigo
+ * ou outra superfície depois do "e", começa outro assunto e o trecho para ali.
+ */
+const COMPLEMENT_WORD = String.raw`(?!(?:e|que|cuj[oa]s?|onde|enquanto|mas|quando|est[áa]|est[ãa]o|and|but|which|while|where|whose|is|are)\s)\p{L}+`;
+const SURFACE_COMPLEMENT = String.raw`(?:\s+(?:de|d[ao]s?|para|for)(?:\s+${COMPLEMENT_WORD}){1,4}?(?:(?:\s*,\s*|\s+(?:e|and)\s+)(?!(?:[ao]s?|uma?|seus?|suas?|j[áa]|the|its)\s|${SURFACE_NOUN})${COMPLEMENT_WORD}(?:\s+${COMPLEMENT_WORD})?){0,3}?)?`;
 const TEST_ONLY_SURFACE = new RegExp(
   `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?${SURFACE_COMPLEMENT},?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|expost[oa]s?|publicad[oa]s?|available|exposed|published)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|seguem?|continuam?|permanecem?|is|are)\\s+(?:ainda\\s+|atualmente\\s+|still\\s+|currently\\s+)?|(?=(?:em|in)\\s+(?:ambiente\\s+de\\s+|fase\\s+de\\s+)?(?:sandbox|homologa|staging)))${TEST_ENVIRONMENT}`,
   "giu",
