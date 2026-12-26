@@ -1070,3 +1070,175 @@ describe("dado de outra empresa, região ou ambiente de teste (#4)", () => {
     expect(status("API Security", [fact(claim)]).status).toBe(expected);
   });
 });
+
+describe("concorrentes no plural, cidades e API em homologação (#4)", () => {
+  const users = fact("A companhia tem 1.200 usuários internos.", {
+    sourceUrl: "https://www.exemplo.com.br/usuarios",
+  });
+
+  it.each([
+    ["As concorrentes têm 5.000 funcionários.", "PENDING_QUALIFICATION"],
+    ["Os concorrentes têm 1.400 funcionários.", "PENDING_QUALIFICATION"],
+    ["Concorrentes têm 5.000 funcionários.", "PENDING_QUALIFICATION"],
+    [
+      "As rivais Beta e Gama empregam 5.000 funcionários.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "As principais concorrentes possuem 5.000 funcionários.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["Os fornecedores têm 5.000 funcionários.", "PENDING_QUALIFICATION"],
+    [
+      "5.000 funcionários de concorrentes entraram em greve.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["Its competitors employ 5,000 employees.", "PENDING_QUALIFICATION"],
+    [
+      "The competitors' 5,000 employees went on strike.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["Superou concorrentes e tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["Maior que as concorrentes, tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["Após comprar as rivais tem 5.000 funcionários.", "CONFIRMED"],
+  ])("concorrentes no plural: %s", (claim, expected) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      expected,
+    );
+  });
+
+  it.each([
+    ["Tem 1.400 funcionários em Santos.", "PENDING_QUALIFICATION"],
+    ["Tem 1.400 funcionários em Sorocaba.", "PENDING_QUALIFICATION"],
+    ["Tem 1.400 funcionários em SP.", "PENDING_QUALIFICATION"],
+    ["Em SP, tem 1.400 funcionários.", "PENDING_QUALIFICATION"],
+    ["Em Natal, tem 1.400 funcionários.", "PENDING_QUALIFICATION"],
+    [
+      "Em Santos (SP), a empresa tem 1.400 funcionários.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "Tem 1.400 funcionários em Pindamonhangaba (SP).",
+      "PENDING_QUALIFICATION",
+    ],
+    ["Tem 1.400 funcionários em Itu/SP.", "PENDING_QUALIFICATION"],
+    ["Tem 1.501 funcionários em Santos.", "CONFIRMED"],
+    ["Tem 1.400 funcionários em Santos, sua única sede.", "INSUFFICIENT"],
+    ["Com sede em Santos (SP), tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["São 1.400 funcionários na Santos Brasil.", "INSUFFICIENT"],
+    ["No Natal, tem 1.400 funcionários.", "INSUFFICIENT"],
+    ["Tem 1.400 funcionários em TI e vendas.", "INSUFFICIENT"],
+    ["Tem 1.400 funcionários em regime CLT.", "INSUFFICIENT"],
+  ])("número de uma cidade só vale como mínimo: %s", (claim, expected) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      expected,
+    );
+  });
+
+  it.each([
+    ["API Security", "A API de pagamentos está em homologação."],
+    ["API Security", "A API de pagamentos da empresa está em homologação."],
+    ["API Security", "As APIs de Open Finance estão em sandbox."],
+    ["API Security", "A API para parceiros está disponível apenas em sandbox."],
+    ["API Security", "Concorrentes oferecem APIs públicas."],
+    ["API Security", "Competitors' APIs are public."],
+    ["WAAP", "O portal do cliente está em homologação."],
+    ["WAAP", "O portal de APIs está em homologação."],
+    ["WAAP", "As concorrentes têm e-commerce e APIs."],
+    ["WAAP", "Monitora o e-commerce de concorrentes."],
+  ] as const)("%s não confirma: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    ["API Security", "A API de pagamentos está em produção."],
+    ["API Security", "A API de pagamentos está em sandbox e em produção."],
+    [
+      "API Security",
+      "A API de pagamentos cresceu e o portal está em homologação.",
+    ],
+    [
+      "API Security",
+      "Publica APIs para bancos e o portal está em homologação.",
+    ],
+    ["WAAP", "Opera e-commerce e as APIs de crédito estão em homologação."],
+    ["WAAP", "O portal do cliente está em testes A/B."],
+    ["WAAP", "Superou concorrentes e lançou e-commerce."],
+    ["WAAP", "Concorrentes compram no marketplace da empresa."],
+    ["WAAP", "Os concorrentes operam lojas, mas a empresa opera e-commerce."],
+  ] as const)("%s mantém superfície própria: %s", (product, claim) => {
+    expect(status(product, [fact(claim)]).status).toBe("CONFIRMED");
+  });
+
+  // Achados da revisão independente.
+  it.each([
+    ["Tem 1.400 funcionários em Santos (SP), sua única sede.", "INSUFFICIENT"],
+    ["Tem 1.400 funcionários em Santos/SP, sua única sede.", "INSUFFICIENT"],
+    [
+      "Tem 1.400 funcionários em Campinas (SP), sua única sede.",
+      "INSUFFICIENT",
+    ],
+    [
+      "Tem 1.400 funcionários em Extrema, MG, sua única unidade.",
+      "INSUFFICIENT",
+    ],
+    [
+      "Tem 1.400 funcionários em São Bernardo do Campo, sua única sede.",
+      "INSUFFICIENT",
+    ],
+    ["Tem 1.400 funcionários em Vendas, PR e jurídico.", "INSUFFICIENT"],
+    ["Tem 1.400 funcionários em Marketing/PR.", "INSUFFICIENT"],
+    [
+      "Depois de superar rivais e concorrentes tem 1.400 funcionários.",
+      "INSUFFICIENT",
+    ],
+    ["Tem 1.400 funcionários diretos em Santos.", "PENDING_QUALIFICATION"],
+    [
+      "Seus concorrentes diretos têm 5.000 funcionários.",
+      "PENDING_QUALIFICATION",
+    ],
+    ["Todas as concorrentes têm 5.000 funcionários.", "PENDING_QUALIFICATION"],
+    ["Our competitors have 5,000 employees.", "PENDING_QUALIFICATION"],
+  ])("sede única, siglas ambíguas e sujeito: %s", (claim, expected) => {
+    expect(status("Workforce Protector", [fact(claim), users]).status).toBe(
+      expected,
+    );
+  });
+
+  it("total da sede única conflita com outra fonte em vez de sumir", () => {
+    expect(
+      status("Workforce Protector", [
+        fact("Tem 1.400 funcionários em Santos (SP), sua única sede."),
+        fact("A empresa tem 5.000 funcionários."),
+        users,
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+    expect(
+      status("Guardicore", [
+        fact("Opera 40 VMs em MS-SQL."),
+        fact("A empresa opera 80 VMs."),
+      ]).status,
+    ).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    [
+      "API Security",
+      "Tem API de pagamentos em homologação.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "API Security",
+      "A API de pagamentos continua em homologação.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "API Security",
+      "Oferece API para bancos cuja nova versão está em homologação.",
+      "CONFIRMED",
+    ],
+    ["WAAP", "Opera portal de vendas cujo app está em testes.", "CONFIRMED"],
+  ] as const)("%s em homologação: %s", (product, claim, expected) => {
+    expect(status(product, [fact(claim)]).status).toBe(expected);
+  });
+});

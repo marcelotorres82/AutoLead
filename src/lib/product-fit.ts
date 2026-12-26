@@ -149,15 +149,20 @@ const LIST_LINK =
  * maiúscula. "Cliente" fica de fora porque, em estudo de caso de fornecedor,
  * costuma ser a própria empresa pesquisada.
  */
-const RIVAL = String.raw`(?:empresa\s+)?(?:rival|rivais|concorrentes?|competitor)`;
-const PARTNER = String.raw`(?:empresa\s+)?(?:parceir[oa]s?|fornecedor(?:as?|es)?|partner|supplier|vendor)`;
-const PROPER_NAME = String.raw`(?:\s+\p{Lu}[\p{L}\d]*){0,3}`;
-const DETERMINER = String.raw`(?:[Aa]|[Oo]|[Uu]ma?|[Ss]ua|[Ss]eu|[Tt]he|[Ii]ts)\s+(?:principal\s+|maior\s+|main\s+)?`;
+const RIVAL = String.raw`(?:empresas?\s+)?(?:rival|rivais|concorrentes?|competitors?)(?:\s+(?:diret[oa]s?|loca(?:l|is)|naciona(?:l|is)|do\s+setor)(?!\p{L}))?`;
+const PARTNER = String.raw`(?:empresas?\s+)?(?:parceir[oa]s?|fornecedor(?:as?|es)?|partners?|suppliers?|vendors?)`;
+const PROPER_NAME = String.raw`(?:\s+(?:(?:e|and)\s+)?\p{Lu}[\p{L}\d]*){0,4}`;
+const DETERMINER = String.raw`(?:[AaOo]s?|[Uu]ma?|[Ss]uas?|[Ss]eus?|[Nn]oss[oa]s?|[Oo]utr[oa]s|[Tt]od[oa]s\s+[ao]s|[Tt]he|[Ii]ts|[Oo]ur|[Tt]heir)\s+(?:principa(?:l|is)\s+|maior(?:es)?\s+|main\s+)?`;
+/**
+ * Plural dispensa artigo: "Concorrentes têm 5.000 funcionários". Com verbo no
+ * singular o sujeito é a empresa: "após superar rivais e concorrentes tem 5.000".
+ */
+const BARE_RIVALS = String.raw`(?:[Ee]mpresas\s+)?(?:[Rr]ivais|[Cc]oncorrentes|[Cc]ompetitors)(?!\s+(?:(?:hoje|j[áa]|atualmente|tamb[ée]m|now|currently|also)\s+)?(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta|soma|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|has|employs|operates|offers|publishes)(?!\p{L}))`;
 /**
  * Parceiro e fornecedor só sem nome: "a fornecedora Acme" pode ser a própria
  * empresa pesquisada.
  */
-const THIRD_PARTY_NAME = String.raw`${DETERMINER}(?:${RIVAL}${PROPER_NAME}|${PARTNER})`;
+const THIRD_PARTY_NAME = String.raw`(?:${DETERMINER}(?:${RIVAL}${PROPER_NAME}|${PARTNER})|${BARE_RIVALS})`;
 /**
  * Terceiro como sujeito: abre a oração ou é retomado por "que". Em "depois de
  * comprar a rival tem 1.400", o sujeito é a empresa.
@@ -166,18 +171,18 @@ const thirdPartySubject = (name: string) =>
   String.raw`(?:(?:^|[.;,]\s*|(?<!\p{L})(?:e|mas|enquanto|and|but|while|[Ee]nquanto|[Ww]hile)\s+)${name}|(?<!\p{L})(?:[Dd])?${name},?\s+(?:que|which))(?:\s+(?:hoje|j[áa]|atualmente|tamb[ée]m|now|currently|also))?`;
 /** "A rival tem 1.400": colado ao número, senão o sujeito pode ser outro. */
 const THIRD_PARTY_BEFORE = new RegExp(
-  `${thirdPartySubject(THIRD_PARTY_NAME)}\\s+(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta(?:\\s+hoje)?\\s+com|soma|has|had|employs|operates)(?:\\s+(?:hoje|atualmente))?\\s*$`,
+  `${thirdPartySubject(THIRD_PARTY_NAME)}\\s+(?:t[eê]m|tinham?|possu(?:i|em)|mant[ée]m|mantêm|empregam?|operam?|contam?(?:\\s+hoje)?\\s+com|somam?|ha[sd]|have|employs?|operates?)(?:\\s+(?:hoje|atualmente|juntas|juntos))?\\s*$`,
   "u",
 );
 /** "The competitor's workforce is 5,000", "o quadro da rival é de 5.000". */
 const RIVAL_POSSESSIVE_BEFORE = new RegExp(
-  `(?<!\\p{L})(?:${RIVAL}${PROPER_NAME}['’]s(?:\\s+(?:total\\s+)?(?:workforce|headcount|staff)\\s+(?:is|has|of|totals|reached))?|(?:quadro|efetivo)\\s+d[ao]\\s+${RIVAL}${PROPER_NAME}\\s+(?:[ée]\\s+de|tem|soma|conta\\s+com))\\s*$`,
+  `(?<!\\p{L})(?:${RIVAL}${PROPER_NAME}['’]s?(?:\\s+(?:total\\s+)?(?:workforce|headcount|staff)\\s+(?:is|has|of|totals|reached))?|(?:quadro|efetivo)\\s+d[ao]s?\\s+${RIVAL}${PROPER_NAME}\\s+(?:[ée]\\s+de|tem|soma|conta\\s+com))\\s*$`,
   "u",
 );
 /** "1.400 funcionários da rival". */
 const ownedBy = (owner: string) =>
   new RegExp(
-    `^\\s+(?:d[ao]s?|de\\s+uma?|of)\\s+(?:sua\\s+|seu\\s+|its\\s+|the\\s+|a\\s+)?${owner}(?!\\p{L})`,
+    `^\\s+(?:d[ao]s?|de(?:\\s+uma?)?|of)\\s+(?:suas?\\s+|seus?\\s+|its\\s+|the\\s+|a\\s+)?${owner}(?!\\p{L})`,
     "u",
   );
 const RIVAL_OWNER = ownedBy(RIVAL);
@@ -188,9 +193,24 @@ const PARTNER_OWNER = ownedBy(PARTNER);
  * "no Brasil" continua valendo como total da operação pesquisada.
  */
 const REGION = String.raw`(?:S[ãa]o\s+Paulo|Rio(?:\s+de\s+Janeiro|\s+Grande\s+do\s+(?:Sul|Norte))?|Minas(?:\s+Gerais)?|Belo\s+Horizonte|Esp[íi]rito\s+Santo|Vit[óo]ria|Paran[áa]|Curitiba|Santa\s+Catarina|Florian[óo]polis|Joinville|Porto\s+Alegre|Bahia|Salvador|Sergipe|Aracaju|Alagoas|Macei[óo]|Pernambuco|Recife|Para[íi]ba|Jo[ãa]o\s+Pessoa|Cear[áa]|Fortaleza|Piau[íi]|Teresina|Maranh[ãa]o|S[ãa]o\s+Lu[íi]s|Par[áa]|Bel[ée]m|Amap[áa]|Macap[áa]|Amazonas|Manaus|Roraima|Boa\s+Vista|Rond[ôo]nia|Porto\s+Velho|Acre|Rio\s+Branco|Tocantins|Palmas|Goi[áa]s|Goi[âa]nia|Distrito\s+Federal|Bras[íi]lia|Mato\s+Grosso(?:\s+do\s+Sul)?|Cuiab[áa]|Campo\s+Grande|Campinas|Guarulhos|Osasco|Barueri|Betim|Contagem|Uberl[âa]ndia)`;
+/**
+ * Sigla do estado, sempre em maiúsculas: "em SP", "no RJ". PR e MS ficam de
+ * fora: também são relações públicas ("Vendas, PR e jurídico") e Microsoft.
+ */
+const STATE_CODE = String.raw`(?:A[CLMP]|BA|CE|DF|ES|GO|M[AGT]|P[ABEI]|R[JNORS]|S[CEP]|TO)`;
+/**
+ * Cidades cujo nome também é outra coisa ("no Natal", "na Serra"): só valem
+ * depois de "em".
+ */
+const CITY = String.raw`(?:Natal|Santos|Sorocaba|Ribeir[ãa]o\s+Preto|S[ãa]o\s+Jos[ée]\s+d(?:os\s+Campos|o\s+Rio\s+Preto|os\s+Pinhais)|S[ãa]o\s+Bernardo(?:\s+do\s+Campo)?|Santo\s+Andr[ée]|S[ãa]o\s+Caetano(?:\s+do\s+Sul)?|Diadema|Mau[áa]|Jundia[íi]|Piracicaba|Bauru|Cajamar|Taubat[ée]|Niter[óo]i|Duque\s+de\s+Caxias|Nova\s+Igua[çc]u|S[ãa]o\s+Gon[çc]alo|Petr[óo]polis|Maca[ée]|Volta\s+Redonda|Juiz\s+de\s+Fora|Montes\s+Claros|Ipatinga|Extrema|Londrina|Maring[áa]|Cascavel|Ponta\s+Grossa|Blumenau|Chapec[óo]|Itaja[íi]|Jaragu[áa]\s+do\s+Sul|Crici[úu]ma|Caxias\s+do\s+Sul|Novo\s+Hamburgo|Canoas|Pelotas|Feira\s+de\s+Santana|Cama[çc]ari|Olinda|Caruaru|Campina\s+Grande|Mossor[óo]|Juazeiro(?:\s+do\s+Norte)?|An[áa]polis|Aparecida\s+de\s+Goi[âa]nia|Rondon[óo]polis|Dourados|Tr[êe]s\s+Lagoas|Vila\s+Velha|Serra)`;
+/** Qualquer município seguido da sigla: "Pindamonhangaba (SP)", "Itu/SP". */
+const CITY_WITH_STATE = String.raw`\p{Lu}\p{L}+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}\p{L}+){0,3}(?:\s*[-–/,]\s*${STATE_CODE}|\s+${STATE_CODE}|\s*\(${STATE_CODE}\))`;
+const IN_REGION = String.raw`(?:(?:[Ee]m|[Ii]n)\s+(?:${CITY_WITH_STATE}|${CITY})|(?:[Ee]m|[Nn][oa]|[Ii]n)\s+(?:${REGION}|${STATE_CODE}))`;
+/** Resto do nome do lugar: "Santos (SP)", "São Bernardo do Campo", "Itu/SP". */
+const REGION_TAIL = String.raw`(?:\s+d[aeo]s?\s+\p{Lu}\p{L}+)?(?:\s*[-–/,(]?\s*(?:${STATE_CODE}|PR|MS)\)?(?!\p{L}))?`;
 /** "Em São Paulo, [a empresa] tem 1.400": abre a frase e vai até o número. */
 const REGION_BEFORE = new RegExp(
-  `(?:^|[.;]\\s*)(?:[Ee]m|[Nn][oa]|[Ii]n)\\s+${REGION},?\\s+(?:(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}[\\p{L}\\d]*)\\s+)?(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta\\s+com|s[ãa]o|has|employs|operates)\\s*$`,
+  `(?:^|[.;]\\s*)${IN_REGION},?\\s+(?:(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}[\\p{L}\\d]*)\\s+)?(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta\\s+com|s[ãa]o|has|employs|operates)\\s*$`,
   "u",
 );
 /**
@@ -198,7 +218,7 @@ const REGION_BEFORE = new RegExp(
  * e "sua única sede" cobre a empresa inteira.
  */
 const REGION_AFTER = new RegExp(
-  `^\\s+(?:em|n[oa]|in)\\s+${REGION}(?!\\p{L})(?!\\s+\\p{Lu})(?!,?\\s+(?:sua|its)\\s+(?:[úu]nica|only))`,
+  `^(?:\\s+(?:in)?diretos)?\\s+${IN_REGION}(?!\\p{L})(?!\\s+(?!${STATE_CODE}(?!\\p{L}))\\p{Lu})(?!${REGION_TAIL},?\\s+(?:sua|its)\\s+(?:[úu]nica|only))`,
   "u",
 );
 
@@ -612,7 +632,7 @@ const OTHER_SURFACE_ACTIVE = new RegExp(
  * própria e não casa.
  */
 const THIRD_PARTY_SURFACE = new RegExp(
-  `(?:${SURFACE_NOUN}\\s+(?:\\p{L}+\\s+)?(?:d[ao]s?|de\\s+uma?)\\s+(?:sua\\s+|seu\\s+)?${RIVAL}|(?<!\\p{L})apis?\\s+(?:p[úu]blicas?\\s+)?(?:d[ao]s?|de\\s+uma?)\\s+(?:sua\\s+|seu\\s+)?${PARTNER}|${RIVAL}['’]s\\s+${SURFACE_NOUN}|${PARTNER}['’]s\\s+apis?)s?(?!\\p{L})`,
+  `(?:${SURFACE_NOUN}\\s+(?:\\p{L}+\\s+)?(?:d[ao]s?|de(?:\\s+uma?)?)\\s+(?:suas?\\s+|seus?\\s+)?${RIVAL}|(?<!\\p{L})apis?\\s+(?:p[úu]blicas?\\s+)?(?:d[ao]s?|de\\s+uma?)\\s+(?:suas?\\s+|seus?\\s+)?${PARTNER}|${RIVAL}['’]s?\\s+${SURFACE_NOUN}|${PARTNER}['’]s?\\s+apis?)s?(?!\\p{L})`,
   "giu",
 );
 /**
@@ -620,16 +640,18 @@ const THIRD_PARTY_SURFACE = new RegExp(
  * concorrente: "o parceiro vende no marketplace da empresa" comprova a dela.
  */
 const THIRD_PARTY_CLAUSE = new RegExp(
-  `${thirdPartySubject(`${DETERMINER}${RIVAL}${PROPER_NAME}`)}\\s+(?:tem|possui|mant[ée]m|opera|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|has|operates|offers|launched|publishes)(?!\\p{L})(?![^.;\\n]*(?:\\s(?:da|na)\\s+(?:empresa|companhia)|company['’]s))(?:(?!,?\\s+(?:e|mas|por[ée]m|j[áa]|enquanto|and|but|while)\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu})|,?\\s+(?:but|while|and)\\s+\\p{Lu}|,\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}))[^.;\\n])*`,
+  `${thirdPartySubject(`(?:${DETERMINER}${RIVAL}${PROPER_NAME}|${BARE_RIVALS})`)}\\s+(?:t[eê]m|possu(?:i|em)|mant[ée]m|mantêm|operam?|oferecem?|publicam?|publicou|publicaram|exp[õo]em?|lan[çc]ou|lan[çc]aram|vendem?|has|have|operates?|offers?|launched|publish(?:es)?)(?!\\p{L})(?![^.;\\n]*(?:\\s(?:da|na)\\s+(?:empresa|companhia)|company['’]s))(?:(?!,?\\s+(?:e|mas|por[ée]m|j[áa]|enquanto|and|but|while)\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu})|,?\\s+(?:but|while|and)\\s+\\p{Lu}|,\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}))[^.;\\n])*`,
   "gu",
 );
 /**
  * Só em ambiente de teste: ainda não é superfície exposta em produção. "Em
  * testes de carga" e "em sandbox e em produção" falam de algo já no ar.
  */
-const TEST_ENVIRONMENT = String.raw`(?:em|n[oa]|in)\s+(?:(?:um\s+)?ambiente\s+de\s+|fase\s+de\s+|a\s+)?(?:sandbox|homologa[çc][ãa]o|testes?|staging)(?!\p{L})(?!\s+de\s)(?!(?:(?!\s(?:n[ãa]o|sem|not|no|without)\s)[^.;\n])*(?:produ[çc][ãa]o|production))`;
+const TEST_ENVIRONMENT = String.raw`(?:em|n[oa]|in)\s+(?:(?:um\s+)?ambiente\s+de\s+|fase\s+de\s+|a\s+)?(?:sandbox|homologa[çc][ãa]o|testes?|staging)(?!\p{L})(?!\s+(?:de\s|A\/B))(?!(?:(?!\s(?:n[ãa]o|sem|not|no|without)\s)[^.;\n])*(?:produ[çc][ãa]o|production))`;
+/** "A API de pagamentos", "o portal do cliente final". */
+const SURFACE_COMPLEMENT = String.raw`(?:\s+(?:de|d[ao]s?|para|for)(?:\s+(?!(?:e|que|cuj[oa]s?|onde|enquanto|mas|quando|and|but|which|while|where|whose)\s)\p{L}+){1,4}?)?`;
 const TEST_ONLY_SURFACE = new RegExp(
-  `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?,?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|expost[oa]s?|publicad[oa]s?|available|exposed|published)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+(?:ainda\\s+|still\\s+)?)${TEST_ENVIRONMENT}`,
+  `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?${SURFACE_COMPLEMENT},?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|expost[oa]s?|publicad[oa]s?|available|exposed|published)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|seguem?|continuam?|permanecem?|is|are)\\s+(?:ainda\\s+|atualmente\\s+|still\\s+|currently\\s+)?|(?=(?:em|in)\\s+(?:ambiente\\s+de\\s+|fase\\s+de\\s+)?(?:sandbox|homologa|staging)))${TEST_ENVIRONMENT}`,
   "giu",
 );
 
