@@ -4,7 +4,7 @@ import { start } from "workflow/api";
 import {
   createResearchRun,
   getResearchRun,
-  markResearchRunFailed,
+  markResearchRunStartFailed,
   updateResearchRunMetadata,
 } from "@/lib/research-run-repository";
 import { researchWorkflow } from "@/workflows/research";
@@ -18,19 +18,23 @@ export async function enqueueResearch(
   const created = await createResearchRun(date, kind, criteria);
   if (!created.created) return created.run;
   const runId = created.run.id;
-  const workflow = await start(researchWorkflow, [
-    runId,
-    date,
-    kind,
-    criteria,
-    forceRefresh,
-  ]).catch(async (error) => {
+  let workflow: { runId: string };
+  try {
+    workflow = await start(researchWorkflow, [
+      runId,
+      date,
+      kind,
+      criteria,
+      forceRefresh,
+    ]);
+  } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // Marca que nada rodou: um novo pedido com a mesma chave (reenvio do
     // Telegram, cron diário) reinicia esta execução em vez de só devolvê-la.
-    await markResearchRunFailed(runId, message, { startFailed: true });
-    throw error;
-  });
+    if (await markResearchRunStartFailed(runId, message)) throw error;
+    // Já saiu da fila: o workflow foi aceito e está rodando, apesar do erro.
+    return (await getResearchRun(runId)) ?? created.run;
+  }
   try {
     await updateResearchRunMetadata(runId, { workflowRunId: workflow.runId });
     return (await getResearchRun(runId)) ?? created.run;

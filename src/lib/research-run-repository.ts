@@ -212,11 +212,28 @@ export async function updateResearchRunMetadata(
     .where(eq(researchRuns.id, id));
 }
 
-export async function markResearchRunFailed(
-  id: string,
-  message: string,
-  patch: Pick<ResearchRunMetadata, "startFailed"> = {},
-) {
+/**
+ * Marca que o workflow não iniciou, só se a execução ainda está na fila:
+ * `start()` pode falhar depois de o workflow ter sido aceito e começado.
+ * Devolve `false` se ela já saiu da fila.
+ */
+export async function markResearchRunStartFailed(id: string, message: string) {
+  const patch = { stage: "failed", progress: 100, startFailed: true };
+  const updated = await getDb()
+    .update(researchRuns)
+    .set({
+      status: "failed",
+      errors: [message],
+      metadata: sql`coalesce(${researchRuns.metadata}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
+      completedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(researchRuns.id, id), eq(researchRuns.status, "queued")))
+    .returning({ id: researchRuns.id });
+  return updated.length > 0;
+}
+
+export async function markResearchRunFailed(id: string, message: string) {
   const db = getDb();
   const [row] = await db
     .select({ metadata: researchRuns.metadata })
@@ -232,7 +249,6 @@ export async function markResearchRunFailed(
         ...((row?.metadata ?? {}) as ResearchRunMetadata),
         stage: "failed",
         progress: 100,
-        ...patch,
       },
       completedAt: new Date(),
       updatedAt: new Date(),
