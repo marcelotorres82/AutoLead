@@ -452,8 +452,9 @@ export async function handleTelegramText(
     }
     // A data vem da mensagem, não do relógio: um reenvio do mesmo update após
     // a meia-noite (BRT) cai na mesma chave (runDate, kind) e não duplica.
+    let run: Awaited<ReturnType<typeof enqueueResearch>>;
     try {
-      await enqueueResearch(
+      run = await enqueueResearch(
         telegramResearchDate(messageDate),
         `telegram-${updateId}`,
         criteria,
@@ -467,6 +468,14 @@ export async function handleTelegramText(
         keyboard,
       );
     }
+    // Reenvio de um comando cuja pesquisa já rodou e falhou. O workflow ainda
+    // pode tentar de novo, então o texto não pede outra pesquisa de imediato.
+    if (run.status === "failed")
+      return sendTelegramMessage(
+        chatId,
+        "<b>A última tentativa desta pesquisa falhou</b>\n\nPode haver nova tentativa automática. Confira em /research no AutoLead antes de enviar /pesquisar de novo.",
+        keyboard,
+      );
     return sendTelegramMessage(
       chatId,
       `<b>Pesquisa iniciada</b> 🔎\n\nEscopo: ${label}\nVou enviar as contas elegíveis verificadas quando terminar.`,

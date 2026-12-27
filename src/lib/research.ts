@@ -775,6 +775,9 @@ export async function runDailyResearch(
       criteria,
       stage: "searching",
       progress: 20,
+      // start() pode falhar depois de a fila aceitar o workflow: se ele rodou,
+      // a execução não pode mais ser reiniciada como "nunca iniciada".
+      startFailed: false,
     });
     researchLog("info", "research_stage_started", {
       runId,
