@@ -598,7 +598,7 @@ export function CompanyTable() {
             }
             onClick={async () => {
               const confirmed = window.confirm(
-                `Pesquisar leads em ${selectedCompanies.length} empresa${selectedCompanies.length === 1 ? "" : "s"}? Serão feitas 4 consultas Exa por empresa, usando apenas o plano já configurado.`,
+                `Pesquisar leads em ${selectedCompanies.length} empresa${selectedCompanies.length === 1 ? "" : "s"}? Serão feitas até 5 buscas por empresa, dentro da quota diária.`,
               );
               if (!confirmed) return;
               setLeadSearchPending(true);
@@ -609,6 +609,11 @@ export function CompanyTable() {
                 toast.success(
                   `${runs.length} pesquisa${runs.length === 1 ? "" : "s"} de leads iniciada${runs.length === 1 ? "" : "s"}`,
                 );
+                const notStarted = selectedCompanies.length - runs.length;
+                if (notStarted > 0)
+                  toast.warning(
+                    `${notStarted} não iniciada${notStarted === 1 ? "" : "s"}. Confira a quota diária em Agentes e tente de novo.`,
+                  );
                 setSelected(new Set());
               } catch (error) {
                 toast.error(

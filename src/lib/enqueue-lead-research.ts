@@ -9,6 +9,7 @@ import {
   markResearchRunFailed,
   updateResearchRunMetadata,
 } from "@/lib/research-run-repository";
+import { LEAD_RUN_PREFIX } from "@/lib/search-quota";
 import { leadResearchWorkflow } from "@/workflows/leads";
 
 export async function enqueueLeadResearch(companyId: string, date: string) {
@@ -20,7 +21,7 @@ export async function enqueueLeadResearch(companyId: string, date: string) {
     throw new Error("A empresa precisa estar aprovada para pesquisar leads");
   const created = await createResearchRun(
     date,
-    `leads-${companyId}-${crypto.randomUUID()}`,
+    `${LEAD_RUN_PREFIX}${companyId}-${crypto.randomUUID()}`,
     `Decisores em ${context.companyName}`,
   );
   try {

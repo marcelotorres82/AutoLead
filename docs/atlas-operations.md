@@ -70,6 +70,7 @@ Quando um agente agendado falha, o IRIS envia um aviso no Telegram (no máximo u
 
 - **Teto por execução:** 16 buscas e 3 chamadas IA.
 - **Teto diário global (configurável em `/settings`):** 48 buscas e 12 chamadas IA.
+- **O que consome a quota de buscas:** agentes, pesquisa manual, `/pesquisar`, pesquisa de leads, `daily-research` e atualização de empresa. Uma pesquisa na fila ou em execução reserva o máximo do seu tipo (empresas 8, leads 5, atualização 4) até terminar ou ficar 1 hora sem atualização. Sem quota, a API responde 429 e o Telegram avisa que a pesquisa não começou.
 - **Orçamento mensal (configurável em `/settings`):** padrão US$ 25,00; quando telemetria de billing não está disponível, quotas conservadoras bloqueiam excessos automaticamente.
 - **Pausa imediata:** via interface (`/agents` → *Pausar todos*) ou via Telegram autorizado (`/pause all` e `/resume all`).
 

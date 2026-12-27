@@ -11,7 +11,7 @@ Consulta feita em 21/12/2026, só em páginas oficiais dos fornecedores. Limites
 | Banco                             | Neon Postgres (neon-http)                           | `src/db`                                |
 | Engenharia autônoma (este ciclo)  | Tarefa agendada do Claude Code                      | issue #4                                |
 
-Observação: as três últimas execuções agendadas de `agents-schedule.yml` (20–21/12) terminaram como `skipped`. Isso é esperado: a variável `AUTOLEAD_URL` não está definida, então as rodadas extras seguem desligadas.
+Observação: as rodadas extras de `agents-schedule.yml` estão ativas desde 22/12/2026. Antes disso terminavam como `skipped`, por falta da variável `AUTOLEAD_URL`.
 
 ## 2. Limites oficiais
 
@@ -72,10 +72,10 @@ Fonte: [Scheduled tasks](https://code.claude.com/docs/en/routines)
 
 1. **Bloqueio de conformidade (achado principal):** o AutoLead faz prospecção comercial (vendas Akamai), e os termos da Vercel restringem o Hobby a uso pessoal ou não comercial. Para uso profissional, a hospedagem atual não é elegível sem upgrade (custo, que exige autorização) ou migração. **Decisão do responsável.** Este ciclo não mudou nada em produção.
 2. **Engenharia autônoma:** a tarefa agendada do Claude Code já atende ao requisito de "consumir o backlog com autenticação oficial, sem token local em CI e sem API paga". O custo fica dentro da assinatura, e o limite real é a cota de uso. Não há indicação oficial de que a assinatura cubra runners do GitHub Actions executando o Claude, então não se deve montar isso.
-3. **Scheduler intradiário:** no Hobby, o cron é diário. O GitHub Actions num repositório público é gratuito e já tem um workflow pronto, com concorrência e timeout. Para ligá-lo, basta configurar `AUTOLEAD_URL` e `CRON_SECRET`, o que é decisão do responsável. A idempotência já existe no dispatcher (`idempotencyKey = cron:<agente>:<data>:h<hora>`).
+3. **Scheduler intradiário:** no Hobby, o cron é diário. O GitHub Actions num repositório público é gratuito e já tem um workflow pronto, com concorrência e timeout. Ele está ligado desde 22/12/2026. A idempotência já existe no dispatcher (`idempotencyKey = cron:<agente>:<data>:h<hora>`).
 4. **Cloudflare Workers Free:** não serve para rodar o app. Os 10 ms de CPU por invocação são insuficientes para Next.js com pesquisa e IA. Só seria útil como disparador de cron (5 por conta), papel que o GitHub Actions já cumpre sem custo.
 5. **Oracle Always Free:** é a única opção gratuita com processo contínuo e recursos de sobra (Next.js com `next start`, cron do sistema, worker). Custos ocultos são de operação, não financeiros: patching, TLS, backup, risco de recuperação por ociosidade e falta de capacidade. Os termos de uso comercial do Free Tier **não foram verificados** neste ciclo. Seria uma prova de conceito separada, nunca uma migração direta.
-6. **Neon Free:** atende ao volume atual, mas a suspensão automática adiciona latência de _cold start_, e o restore cobre só 6 h. Os termos de uso comercial do plano Free **não foram verificados**.
+6. **Neon Free:** atende ao volume atual, mas a suspensão automática adiciona latência de _cold start_, e o restore cobre só 6 h. Em 23/12/2026, uma leitura automatizada dos [termos de serviço](https://neon.com/terms-of-service) não encontrou cláusula que restrinja o uso a fins não comerciais; ela não substitui análise jurídica.
 
 ## 4. Proposta (nada aplicado)
 

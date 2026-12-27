@@ -5,6 +5,11 @@ import { start } from "workflow/api";
 import { getDb } from "@/db";
 import { companies, researchRuns } from "@/db/schema";
 import { dateInSaoPaulo } from "@/lib/domain";
+import { markResearchRunFailed } from "@/lib/research-run-repository";
+import {
+  COMPANY_REFRESH_RUN_PREFIX,
+  insertRunWithinQuota,
+} from "@/lib/search-quota";
 import { companyRefreshWorkflow } from "@/workflows/company-refresh";
 
 export async function enqueueCompanyRefresh(companyId: string) {
@@ -20,23 +25,30 @@ export async function enqueueCompanyRefresh(companyId: string) {
     .limit(1);
   if (!company) throw new Error("Empresa não encontrada");
   if (!company.domain) throw new Error("Empresa sem domínio oficial");
-  const [run] = await db
-    .insert(researchRuns)
-    .values({
-      runDate: dateInSaoPaulo(),
-      kind: `company-refresh-${companyId}-${crypto.randomUUID()}`,
-      status: "queued",
-      provider: "deterministic-web",
-      metadata: {
-        stage: "queued",
-        progress: 5,
-        researchType: "company-refresh",
-        companyId,
-        companyName: company.name,
-      },
-    })
-    .returning({ id: researchRuns.id });
-  const workflow = await start(companyRefreshWorkflow, [companyId, run.id]);
+  const runId = await insertRunWithinQuota({
+    date: dateInSaoPaulo(),
+    kind: `${COMPANY_REFRESH_RUN_PREFIX}${companyId}-${crypto.randomUUID()}`,
+    provider: "deterministic-web",
+    metadata: {
+      stage: "queued",
+      progress: 5,
+      researchType: "company-refresh",
+      companyId,
+      companyName: company.name,
+    },
+  });
+  if (!runId) throw new Error("Falha ao registrar a atualização");
+  const workflow = await start(companyRefreshWorkflow, [
+    companyId,
+    runId,
+  ]).catch(async (error) => {
+    // Sem isto a execução ficaria na fila, reservando quota à toa.
+    await markResearchRunFailed(
+      runId,
+      error instanceof Error ? error.message : String(error),
+    );
+    throw error;
+  });
   await db
     .update(researchRuns)
     .set({
@@ -50,6 +62,6 @@ export async function enqueueCompanyRefresh(companyId: string) {
       },
       updatedAt: new Date(),
     })
-    .where(eq(researchRuns.id, run.id));
-  return { runId: run.id, workflowRunId: workflow.runId };
+    .where(eq(researchRuns.id, runId));
+  return { runId, workflowRunId: workflow.runId };
 }

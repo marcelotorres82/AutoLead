@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { researchRuns, researchStageRuns } from "@/db/schema";
+import { insertRunWithinQuota } from "@/lib/search-quota";
 
 export type ResearchRunMetadata = {
   criteria?: string;
@@ -100,26 +101,19 @@ export async function createResearchRun(
     .where(and(eq(researchRuns.runDate, date), eq(researchRuns.kind, kind)))
     .limit(1);
   if (existing) return { run: toView(existing), created: false };
+  // Uma execução já registrada volta acima, sem depender da quota.
+  const id = await insertRunWithinQuota({
+    date,
+    kind,
+    metadata: { criteria, stage: "queued", progress: 5 },
+  });
   const [row] = await db
-    .insert(researchRuns)
-    .values({
-      runDate: date,
-      kind,
-      status: "queued",
-      metadata: { criteria, stage: "queued", progress: 5 },
-    })
-    .onConflictDoNothing({
-      target: [researchRuns.runDate, researchRuns.kind],
-    })
-    .returning();
-  if (row) return { run: toView(row), created: true };
-  const [concurrent] = await db
     .select()
     .from(researchRuns)
     .where(and(eq(researchRuns.runDate, date), eq(researchRuns.kind, kind)))
     .limit(1);
-  if (!concurrent) throw new Error("Falha ao registrar a pesquisa");
-  return { run: toView(concurrent), created: false };
+  if (!row) throw new Error("Falha ao registrar a pesquisa");
+  return { run: toView(row), created: id !== null };
 }
 
 export async function getResearchRun(id: string) {

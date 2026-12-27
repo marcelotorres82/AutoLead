@@ -8,6 +8,7 @@ import { recordCompanyFeedback } from "@/lib/analytics-repository";
 import { listCompanySummaries } from "@/lib/company-repository";
 import { dateInSaoPaulo } from "@/lib/domain";
 import { enqueueResearch } from "@/lib/enqueue-research";
+import { SearchQuotaExceededError } from "@/lib/search-quota";
 import { env } from "@/lib/env";
 import { listIntelligenceEvents } from "@/lib/intelligence-repository";
 import { listVerticals } from "@/lib/operations-repository";
@@ -451,11 +452,21 @@ export async function handleTelegramText(
     }
     // A data vem da mensagem, não do relógio: um reenvio do mesmo update após
     // a meia-noite (BRT) cai na mesma chave (runDate, kind) e não duplica.
-    await enqueueResearch(
-      telegramResearchDate(messageDate),
-      `telegram-${updateId}`,
-      criteria,
-    );
+    try {
+      await enqueueResearch(
+        telegramResearchDate(messageDate),
+        `telegram-${updateId}`,
+        criteria,
+      );
+    } catch (error) {
+      // Reenviar não resolve falta de quota: responde e encerra o comando.
+      if (!(error instanceof SearchQuotaExceededError)) throw error;
+      return sendTelegramMessage(
+        chatId,
+        `<b>Pesquisa não iniciada</b>\n\n${error.message}\nTente amanhã ou ajuste a quota em /settings no AutoLead.`,
+        keyboard,
+      );
+    }
     return sendTelegramMessage(
       chatId,
       `<b>Pesquisa iniciada</b> 🔎\n\nEscopo: ${label}\nVou enviar as contas elegíveis verificadas quando terminar.`,

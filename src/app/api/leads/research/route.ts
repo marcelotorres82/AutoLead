@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth";
 import { enqueueLeadResearch } from "@/lib/enqueue-lead-research";
 import { getLeadResearchContexts } from "@/lib/lead-repository";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { SearchQuotaExceededError } from "@/lib/search-quota";
 import { requestOriginValid } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -58,20 +59,38 @@ export async function POST(request: Request) {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-  try {
-    const runs = await Promise.all(
-      companyIds.map((companyId) => enqueueLeadResearch(companyId, date)),
-    );
-    return NextResponse.json({ runs }, { status: 202 });
-  } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao iniciar pesquisa de leads",
-      },
-      { status: 502 },
-    );
-  }
+  const settled = await Promise.allSettled(
+    companyIds.map((companyId) => enqueueLeadResearch(companyId, date)),
+  );
+  const runs = settled.flatMap((item) =>
+    item.status === "fulfilled" ? [item.value] : [],
+  );
+  settled.forEach((item, index) => {
+    if (item.status === "rejected")
+      console.error(
+        JSON.stringify({
+          level: "error",
+          message: "lead_research_enqueue_failed",
+          companyId: companyIds[index],
+          error:
+            item.reason instanceof Error
+              ? item.reason.message
+              : String(item.reason),
+        }),
+      );
+  });
+  // A quota pode acabar no meio da lista: o que já começou é devolvido.
+  if (runs.length) return NextResponse.json({ runs }, { status: 202 });
+  const error: unknown = settled.find(
+    (item) => item.status === "rejected",
+  )?.reason;
+  return NextResponse.json(
+    {
+      error:
+        error instanceof Error
+          ? error.message
+          : "Falha ao iniciar pesquisa de leads",
+    },
+    { status: error instanceof SearchQuotaExceededError ? 429 : 502 },
+  );
 }

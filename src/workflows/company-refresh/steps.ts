@@ -15,7 +15,7 @@ export async function refreshCompanyWebsiteStep(
   // Uma falha na primeira não pode impedir a segunda.
   let qualificationError: string | null = null;
   try {
-    await refreshCompanyQualification(companyId);
+    await refreshCompanyQualification(companyId, runId);
   } catch (error) {
     qualificationError = error instanceof Error ? error.message : String(error);
   }
