@@ -236,6 +236,10 @@ const REGION_AFTER = new RegExp(
   "u",
 );
 
+/** O local cobre a empresa inteira: "onde fica sua única fábrica". */
+const WHOLE_COMPANY_AFTER =
+  /^[^.;]{0,60}?,\s+(?:onde\s+(?:fica|est[áa])\s+(?:a\s+)?sua\s+[úu]nica|seu\s+quadro\s+total)(?!\p{L})/u;
+
 /** Verbo de total colado ao número: "... e tem 1.400 funcionários". */
 const STOCK_ANCHOR = new RegExp(
   `${WORD_START}(?:tem|tinha|possui|mant[ée]m|emprega|opera|restam|restaram|s[ãa]o|com|has|employs|operates)\\s*$`,
@@ -309,8 +313,8 @@ function countScope(
     SUBSET_AFTER.test(after) ||
     SUBSET_VERB.test(before) ||
     SUBSET_SITE.test(before) ||
-    REGION_AFTER.test(after) ||
-    REGION_BEFORE.test(before)
+    (!WHOLE_COMPANY_AFTER.test(after) &&
+      (REGION_AFTER.test(after) || REGION_BEFORE.test(before)))
   )
     return "subset";
   return "total";
@@ -713,11 +717,13 @@ function currentSurfaceText(
     return active;
   // Encerradas e planejadas saem primeiro: em "encerrou a API da rival e a API
   // própria", apagar antes o objeto do verbo faria a segunda parecer atual.
-  return (subject?.stripOtherSurfaces(claim) ?? claim)
+  const own = claim
     .replace(SURFACE_NOT_CURRENT, " ")
     .replace(THIRD_PARTY_CLAUSE, " ")
     .replace(THIRD_PARTY_SURFACE, " ")
     .replace(TEST_ONLY_SURFACE, " ");
+  // Por último: cortar antes o sujeito deixaria "e o portal" da rival órfão.
+  return subject?.stripOtherSurfaces(own) ?? own;
 }
 
 function evaluateSurfaceProduct(

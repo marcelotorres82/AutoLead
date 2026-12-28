@@ -221,3 +221,93 @@ describe("lacunas registradas nos ciclos anteriores (#4)", () => {
     expect(status("API Security", [claim])).toBe(expected);
   });
 });
+
+// Achados da revisão independente, com identidades reais de formato variado.
+describe("listas, lugares, tecnologia e cargos não são outra empresa (#4)", () => {
+  const WEG: CompanyIdentity = {
+    names: ["WEG S.A.", "WEG"],
+    domain: "weg.net",
+  };
+
+  it.each([
+    "Com fábricas em São Paulo, Minas Gerais, Bahia e Ceará, emprega N funcionários.",
+    "A WEG, com unidades em São Paulo, Minas Gerais, Bahia e Paraná, tem N funcionários.",
+    "Presente no Brasil, Argentina, Chile e Peru, possui N colaboradores.",
+    "Controlada por BNDES, Previ, Petros e Funcef, tem N funcionários.",
+    "Listada na B3, Novo Mercado, desde 2005, tem N funcionários.",
+    "With plants in Brazil, Mexico, China and India, has N employees.",
+    "Com operações no Brasil e México tem N funcionários.",
+    "A empresa de Campinas tem N funcionários.",
+    "A fabricante de Blumenau emprega N funcionários.",
+    "Com N funcionários no Brasil, Argentina e Chile, a WEG lidera o setor.",
+    "Com N funcionários, João Silva assumiu a presidência da empresa.",
+  ])("número próprio continua decidindo: %s", (template) => {
+    const run = (n: string) =>
+      status(
+        "Workforce Protector",
+        [template.replace("N ", `${n} `), USERS],
+        WEG,
+      );
+    expect(run("5.000")).toBe("CONFIRMED");
+    expect(run("1.400")).toBe("INSUFFICIENT");
+  });
+
+  it.each([
+    "O ambiente VMware tem N máquinas virtuais.",
+    "O cluster Kubernetes tem N servidores virtuais.",
+    "Com data centers em São Paulo, Rio de Janeiro, Bahia e Ceará, opera N servidores físicos.",
+  ])("servidores próprios continuam decidindo: %s", (template) => {
+    const run = (n: string) =>
+      status("Guardicore", [template.replace("N ", `${n} `)], WEG);
+    expect(run("80")).toBe("CONFIRMED");
+    expect(run("40")).toBe("INSUFFICIENT");
+  });
+
+  it.each([
+    "Na cidade de Franca, a empresa tem 1.400 funcionários, seu quadro total.",
+    "Emprega 1.400 funcionários na cidade de Jaraguá do Sul, onde fica sua única fábrica.",
+  ])("cidade que cobre a empresa inteira: %s", (claim) => {
+    expect(status("Workforce Protector", [claim, USERS], WEG)).toBe(
+      "INSUFFICIENT",
+    );
+  });
+
+  it.each([
+    "A concorrente Siemens opera e-commerce e o portal de vendas.",
+    "A concorrente Siemens oferece app para celular e o portal do cliente.",
+    "A rival Siemens tem loja física e a loja virtual.",
+    "A Siemens opera e-commerce e o portal de vendas.",
+    "A Siemens S.A. opera e-commerce.",
+  ])("superfície de outra empresa não confirma: %s", (claim) => {
+    expect(status("WAAP", [claim], WEG)).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    [
+      "WAAP",
+      "Com lojas em São Paulo, Minas Gerais, Bahia e Ceará, opera e-commerce.",
+    ],
+    ["WAAP", "O Portal do Fornecedor oferece cadastro online."],
+    ["WAAP", "O Portal RI disponibiliza relatórios."],
+    ["WAAP", "O CEO Carlos Souza lançou o e-commerce."],
+    ["WAAP", "O Internet Banking Empresas oferece Pix e TED."],
+    ["API Security", "A API Pix oferece cobrança para lojistas."],
+    ["API Security", "O Portal de Desenvolvedores publica APIs de pagamento."],
+    ["API Security", "A área de Tecnologia oferece APIs públicas."],
+  ] as const)("%s superfície própria: %s", (product, claim) => {
+    expect(status(product, [claim], WEG)).toBe("CONFIRMED");
+  });
+
+  it.each([
+    ["A Siemens S.A. tem 5.000 funcionários.", WEG],
+    ["O iFood tem 5.000 funcionários.", WEG],
+    ["A 3M tem 5.000 funcionários.", WEG],
+    ["Em 2025 a Siemens tem 5.000 funcionários.", WEG],
+    ["A Lojas Marisa tem 5.000 funcionários.", { names: ["Lojas Renner"] }],
+    ["A São Carlos tem 5.000 funcionários.", { names: ["São Martinho"] }],
+  ])("outra empresa não confirma: %s", (claim, company) => {
+    expect(status("Workforce Protector", [claim, USERS], company)).toBe(
+      "PENDING_QUALIFICATION",
+    );
+  });
+});

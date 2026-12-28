@@ -32,22 +32,36 @@ const GENERIC = new Set(
     "portal site app aplicativo plataforma loja virtual internet banking api apis open " +
     "finance insurance ecommerce commerce marketplace checkout login cliente clientes " +
     "developer developers area digital online web sistema servico servicos " +
+    "fornecedor colaborador investidor empresas desenvolvedores pix " +
+    "loja lojas drogaria drogarias farmacia supermercado supermercados sao santa santo " +
     "ltda sa inc corp"
   ).split(" "),
 );
 
-const WORD = String.raw`\p{Lu}[\p{L}\d&.'’-]*[\p{L}\d]|\p{Lu}`;
+/** Superfície, cargo ou área da própria empresa: "O Portal RI", "O CEO João". */
+const OWN_LEAD =
+  /^(?:portal|site|app|aplicativo|plataforma|internet|apis?|checkout|marketplace|ceo|cfo|cio|cto|ciso|diretora?|presidente|area|cluster)(?!\S)/;
+
+const WORD = String.raw`\p{Lu}[\p{L}\d&.'’-]*[\p{L}\d]|\p{Lu}|\p{Ll}\p{Lu}[\p{L}\d]+|\d\p{Lu}+`;
 const NAME = String.raw`((?:${WORD})(?:\s+(?:(?:d[aeo]s?|e|&|of|and)\s+)?(?:${WORD}|\d+(?![.,\d]))){0,4})`;
-const DET = String.raw`(?:(?:[Aa]|[Oo]|[Tt]he)\s+(?:\p{Ll}+\s+){0,2}?)`;
+/**
+ * Aceita o ramo ("A varejista Beta"), mas não lugar ("A empresa de Campinas"),
+ * tecnologia ("O ambiente VMware") nem cargo ("O diretor João").
+ */
+const DET = String.raw`(?:(?:[Aa]|[Oo]|[Tt]he)\s+(?:(?!(?:d[aeo]s?|em|n[ao]s?|of|in|com|para|ambiente|cluster|parque|data\s?center|infraestrutura|sistema|plataforma|portal|site|app|aplicativo|apis?|[áa]rea|diretora?|presidente|executiv[oa])\s)\p{Ll}+\s+){0,2}?)`;
 const ADVERB = String.raw`(?:\s+(?:hoje|j[áa]|atualmente|agora|ainda|tamb[ée]m|now|currently|also))?`;
 const APPOSITION = String.raw`(?:,[^.;,]{1,80},|\s+\([^)]{1,60}\))?`;
 const COUNT_VERB = String.raw`(?:tem|t[êe]m|tinha|possui|mant[ée]m|emprega|opera|conta|soma|re[úu]ne|administra|ha[sd]|employs|operates|runs|maintains)`;
 /** "tem [um quadro de] 5.000": sem outra oração nem "a empresa" no meio. */
 const OBJECT_TAIL = String.raw`(?:\s+(?!(?:e|mas|que|and|but|that|while|enquanto|empresa|companhia|company)\s)\p{Ll}+){0,5}`;
-const CLAUSE_START = String.raw`(?:^|,\s+|(?<!\p{L})(?:e|mas|enquanto|and|but|while|Enquanto|While|Segundo|Hoje|Atualmente)\s+)`;
+/**
+ * Sem artigo, o nome só vale no começo da frase ou após conjunção adversativa:
+ * em "São Paulo, Bahia e Ceará, emprega 1.400" os nomes são uma lista.
+ */
+const NAMED_SUBJECT = String.raw`(?:(?:^|(?<!\p{L})(?:mas|enquanto|but|while|Enquanto|While)\s+)${DET}?${NAME}|(?:,\s+|(?<!\p{L})(?:e|and|Segundo|Hoje|Atualmente)\s+|^(?:Em\s+\d{4}|No\s+Brasil|In\s+\d{4})\s+)${DET}${NAME})`;
 
 const DIRECT_SUBJECT = new RegExp(
-  `${CLAUSE_START}${DET}?${NAME}${APPOSITION}${ADVERB}\\s+${COUNT_VERB}${OBJECT_TAIL}\\s*$`,
+  `${NAMED_SUBJECT}${APPOSITION}${ADVERB}\\s+${COUNT_VERB}${OBJECT_TAIL}\\s*$`,
   "u",
 );
 /**
@@ -58,19 +72,25 @@ const CARRIED_SUBJECT = new RegExp(
   `^${DET}${NAME}${APPOSITION}\\s+\\p{Ll}(?:(?!(?:empresa|companhia|company)(?!\\p{L})).)*\\s(?:e|and)${ADVERB}\\s+${COUNT_VERB}${OBJECT_TAIL}\\s*$`,
   "u",
 );
-/** "Com 5.000 funcionários, a Beta é líder". */
+/** "Com 5.000 funcionários, a Beta é líder". Sem artigo pode ser uma pessoa. */
 const OPENING_WITH = /^(?:Com|With)\s*$/u;
 const SUBJECT_AFTER = new RegExp(
-  `^[^.;,]{0,40},\\s+${DET}?${NAME}${APPOSITION}\\s+\\p{Ll}`,
+  `^[^.;,]{0,40},\\s+${DET}${NAME}${APPOSITION}\\s+\\p{Ll}`,
   "u",
 );
 const OWNER_AFTER = new RegExp(`^\\s+(?:d[ao]|of)\\s+${NAME}`, "u");
 
 const SURFACE_VERB = String.raw`(?:tem|possui|mant[ée]m|opera|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|disponibiliza|has|operates|offers|launched|publishes|exposes)`;
 const SURFACE_CLAUSE = new RegExp(
-  `(^|[.;]\\s+|,\\s+(?:(?:e|mas|and|but)\\s+)?)${DET}?${NAME}${APPOSITION}${ADVERB}\\s+${SURFACE_VERB}(?!\\p{L})(?:(?!,?\\s+(?:e|mas|enquanto|and|but|while)\\s+(?:[ao]|the)\\s|,?\\s+(?:mas|enquanto|but|while|and)\\s+\\p{Lu})[^.;])*`,
+  `(?:(^|[.;]\\s+)${DET}?${NAME}|(,\\s+(?:(?:e|mas|and|but)\\s+)?)${DET}${NAME})${APPOSITION}${ADVERB}\\s+${SURFACE_VERB}(?!\\p{L})(?:(?!,?\\s+(?:e|mas|enquanto|and|but|while)\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu})|,?\\s+(?:mas|enquanto|but|while|and)\\s+\\p{Lu})[^.;])*`,
   "gu",
 );
+
+/** O ponto de "S.A." e "Ltda." não encerra a frase. Mantém as posições. */
+const maskLegalSuffix = (text: string) =>
+  text
+    .replace(/(?<!\p{L})S\.\s?A\./gu, (m) => "SA".padEnd(m.length))
+    .replace(/(?<!\p{L})(Ltda|Inc|Corp)\./gu, "$1 ");
 
 function tokensOf(name: string): string[] {
   return normalizeName(name)
@@ -80,7 +100,7 @@ function tokensOf(name: string): string[] {
 
 /** Início da frase que contém a posição ("1.400" não encerra frase). */
 function sentenceBefore(text: string, start: number): string {
-  const before = text.slice(0, start);
+  const before = maskLegalSuffix(text.slice(0, start));
   const cut = [...before.matchAll(/[.;!?\n]\s+/g)].at(-1);
   return cut ? before.slice((cut.index ?? 0) + cut[0].length) : before;
 }
@@ -106,7 +126,7 @@ export function createSubjectMatcher(
   const isCompany = (subject: string): boolean => {
     const tokens = tokensOf(subject);
     // "A Companhia", "O Portal do Cliente": não é nome de outra empresa.
-    if (!tokens.length) return true;
+    if (!tokens.length || OWN_LEAD.test(normalizeName(subject))) return true;
     const compact = tokens.join("");
     if (label.length >= 3 && (compact === label || tokens[0] === label))
       return true;
@@ -122,7 +142,7 @@ export function createSubjectMatcher(
     );
   };
   const isOther = (match: RegExpExecArray | null): boolean =>
-    Boolean(match?.[1]) && !isCompany(match![1]!);
+    Boolean(match?.[1] ?? match?.[2]) && !isCompany((match![1] ?? match![2])!);
   const mentionsCompany = (text: string): boolean =>
     /(?:^|\s)(?:d?[ao]|n[ao]|[àa]|the)\s+(?:empresa|companhia|company)(?!\p{L})/iu.test(
       text,
@@ -143,9 +163,13 @@ export function createSubjectMatcher(
     },
     isOtherOwner: (text, end) => isOther(OWNER_AFTER.exec(text.slice(end))),
     stripOtherSurfaces: (text) =>
-      text.replace(SURFACE_CLAUSE, (clause: string, lead: string, name) =>
-        // "A Beta vende no marketplace da Acme" comprova o da Acme.
-        isCompany(name) || mentionsCompany(clause) ? clause : `${lead} `,
+      maskLegalSuffix(text).replace(
+        SURFACE_CLAUSE,
+        (clause: string, start, first, comma, second) =>
+          // "A Beta vende no marketplace da Acme" comprova o da Acme.
+          isCompany(first ?? second) || mentionsCompany(clause)
+            ? clause
+            : `${start ?? comma ?? ""} `,
       ),
     isOfficialSource(sourceUrl) {
       if (!domain) return false;
