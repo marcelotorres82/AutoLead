@@ -51,7 +51,8 @@ export function productFitForCompany(
   company: Pick<
     Company,
     "evidenceDetails" | "purchaseFitScore" | "hasFinancialEvidence"
-  >,
+  > &
+    Partial<Pick<Company, "name" | "tradeName" | "domain">>,
 ): ProductFitReport {
   const icpScore =
     company.purchaseFitScore === null || company.purchaseFitScore === undefined
@@ -60,6 +61,12 @@ export function productFitForCompany(
   const report = evaluateProductFit({
     evidence: companyEvidenceRecords(company.evidenceDetails ?? []),
     icpScore,
+    company: {
+      names: [company.name, company.tradeName].filter((name): name is string =>
+        Boolean(name),
+      ),
+      domain: company.domain,
+    },
   });
   if (icpScore === undefined || company.hasFinancialEvidence === true) {
     return report;

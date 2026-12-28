@@ -1,0 +1,156 @@
+import { normalizeDomain, normalizeName } from "@/lib/domain";
+
+/**
+ * De quem a frase fala? Compara o nome próprio que é sujeito da oração com os
+ * nomes conhecidos da empresa pesquisada. Só responde "outra empresa" quando há
+ * um nome explícito que não bate; sem nome ("a empresa tem", "tem") não opina.
+ */
+export type CompanyIdentity = { names: string[]; domain?: string };
+
+export type SubjectMatcher = {
+  /** O número que ocupa [start, end) é atribuído a outro nome? */
+  isOtherSubject(text: string, start: number, end: number): boolean;
+  /** "1.400 funcionários da Beta". */
+  isOtherOwner(text: string, end: number): boolean;
+  /** Remove orações de superfície cujo sujeito é outro nome. */
+  stripOtherSurfaces(text: string): string;
+  /** A página é do site oficial da empresa? */
+  isOfficialSource(sourceUrl: string): boolean;
+};
+
+/** Palavras que, em maiúscula, não identificam uma empresa. */
+const GENERIC = new Set(
+  (
+    "a o as os e de da do das dos the of and em no na com sem por para ao " +
+    "empresa companhia company grupo group rede banco bank holding instituicao orgao " +
+    "varejista fintech startup operadora industria cooperativa hospital universidade " +
+    "fabricante distribuidora seguradora transportadora construtora marca negocio " +
+    "brasil brazil hoje atualmente agora ainda tambem ja so nao nunca ela ele elas eles " +
+    "it they we today currently now que quem isso este esta esse essa " +
+    "equipe time quadro efetivo parque infraestrutura ambiente datacenter data center " +
+    "operacao unidade fabrica filial planta sede matriz ti rh " +
+    "portal site app aplicativo plataforma loja virtual internet banking api apis open " +
+    "finance insurance ecommerce commerce marketplace checkout login cliente clientes " +
+    "developer developers area digital online web sistema servico servicos " +
+    "ltda sa inc corp"
+  ).split(" "),
+);
+
+const WORD = String.raw`\p{Lu}[\p{L}\d&.'’-]*[\p{L}\d]|\p{Lu}`;
+const NAME = String.raw`((?:${WORD})(?:\s+(?:(?:d[aeo]s?|e|&|of|and)\s+)?(?:${WORD}|\d+(?![.,\d]))){0,4})`;
+const DET = String.raw`(?:(?:[Aa]|[Oo]|[Tt]he)\s+(?:\p{Ll}+\s+){0,2}?)`;
+const ADVERB = String.raw`(?:\s+(?:hoje|j[áa]|atualmente|agora|ainda|tamb[ée]m|now|currently|also))?`;
+const APPOSITION = String.raw`(?:,[^.;,]{1,80},|\s+\([^)]{1,60}\))?`;
+const COUNT_VERB = String.raw`(?:tem|t[êe]m|tinha|possui|mant[ée]m|emprega|opera|conta|soma|re[úu]ne|administra|ha[sd]|employs|operates|runs|maintains)`;
+/** "tem [um quadro de] 5.000": sem outra oração nem "a empresa" no meio. */
+const OBJECT_TAIL = String.raw`(?:\s+(?!(?:e|mas|que|and|but|that|while|enquanto|empresa|companhia|company)\s)\p{Ll}+){0,5}`;
+const CLAUSE_START = String.raw`(?:^|,\s+|(?<!\p{L})(?:e|mas|enquanto|and|but|while|Enquanto|While|Segundo|Hoje|Atualmente)\s+)`;
+
+const DIRECT_SUBJECT = new RegExp(
+  `${CLAUSE_START}${DET}?${NAME}${APPOSITION}${ADVERB}\\s+${COUNT_VERB}${OBJECT_TAIL}\\s*$`,
+  "u",
+);
+/**
+ * "A Beta faturou R$ 2 bi e tem 5.000": o sujeito da primeira oração vale para
+ * a segunda. Exige artigo: "Cresceu 20% e tem 5.000" fala da empresa.
+ */
+const CARRIED_SUBJECT = new RegExp(
+  `^${DET}${NAME}${APPOSITION}\\s+\\p{Ll}(?:(?!(?:empresa|companhia|company)(?!\\p{L})).)*\\s(?:e|and)${ADVERB}\\s+${COUNT_VERB}${OBJECT_TAIL}\\s*$`,
+  "u",
+);
+/** "Com 5.000 funcionários, a Beta é líder". */
+const OPENING_WITH = /^(?:Com|With)\s*$/u;
+const SUBJECT_AFTER = new RegExp(
+  `^[^.;,]{0,40},\\s+${DET}?${NAME}${APPOSITION}\\s+\\p{Ll}`,
+  "u",
+);
+const OWNER_AFTER = new RegExp(`^\\s+(?:d[ao]|of)\\s+${NAME}`, "u");
+
+const SURFACE_VERB = String.raw`(?:tem|possui|mant[ée]m|opera|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|disponibiliza|has|operates|offers|launched|publishes|exposes)`;
+const SURFACE_CLAUSE = new RegExp(
+  `(^|[.;]\\s+|,\\s+(?:(?:e|mas|and|but)\\s+)?)${DET}?${NAME}${APPOSITION}${ADVERB}\\s+${SURFACE_VERB}(?!\\p{L})(?:(?!,?\\s+(?:e|mas|enquanto|and|but|while)\\s+(?:[ao]|the)\\s|,?\\s+(?:mas|enquanto|but|while|and)\\s+\\p{Lu})[^.;])*`,
+  "gu",
+);
+
+function tokensOf(name: string): string[] {
+  return normalizeName(name)
+    .split(" ")
+    .filter((token) => token && !GENERIC.has(token));
+}
+
+/** Início da frase que contém a posição ("1.400" não encerra frase). */
+function sentenceBefore(text: string, start: number): string {
+  const before = text.slice(0, start);
+  const cut = [...before.matchAll(/[.;!?\n]\s+/g)].at(-1);
+  return cut ? before.slice((cut.index ?? 0) + cut[0].length) : before;
+}
+
+export function createSubjectMatcher(
+  company: CompanyIdentity | undefined,
+): SubjectMatcher | null {
+  if (!company) return null;
+  const domain = company.domain ? normalizeDomain(company.domain) : "";
+  const label = domain.split(".")[0] ?? "";
+  const known = company.names.filter(Boolean).map((name) => ({
+    tokens: tokensOf(name),
+    // Siglas usam o nome inteiro: "CSN" é Companhia Siderúrgica Nacional.
+    initials: normalizeName(name)
+      .split(" ")
+      .filter((word) => !/^(?:d[aeo]s?|e|of|and|the)$/.test(word))
+      .map((word) => word[0])
+      .join(""),
+  }));
+  // Nome só com palavras genéricas não permite distinguir ninguém.
+  if (!known.some((name) => name.tokens.length)) return null;
+
+  const isCompany = (subject: string): boolean => {
+    const tokens = tokensOf(subject);
+    // "A Companhia", "O Portal do Cliente": não é nome de outra empresa.
+    if (!tokens.length) return true;
+    const compact = tokens.join("");
+    if (label.length >= 3 && (compact === label || tokens[0] === label))
+      return true;
+    return known.some(
+      (name) =>
+        name.tokens.length > 0 &&
+        (tokens.includes(name.tokens[0]!) ||
+          // "Luiza" sozinha cita Magazine Luiza; "Beta Logística" não é
+          // "Acme Logística".
+          tokens.every((token) => name.tokens.includes(token)) ||
+          compact === name.tokens.join("") ||
+          (compact.length >= 2 && compact === name.initials)),
+    );
+  };
+  const isOther = (match: RegExpExecArray | null): boolean =>
+    Boolean(match?.[1]) && !isCompany(match![1]!);
+  const mentionsCompany = (text: string): boolean =>
+    /(?:^|\s)(?:d?[ao]|n[ao]|[àa]|the)\s+(?:empresa|companhia|company)(?!\p{L})/iu.test(
+      text,
+    ) ||
+    tokensOf(text).some(
+      (token) =>
+        token === label || known.some((name) => name.tokens[0] === token),
+    );
+
+  return {
+    isOtherSubject(text, start, end) {
+      const before = sentenceBefore(text, start);
+      const direct = DIRECT_SUBJECT.exec(before);
+      if (direct) return isOther(direct);
+      if (OPENING_WITH.test(before))
+        return isOther(SUBJECT_AFTER.exec(text.slice(end)));
+      return isOther(CARRIED_SUBJECT.exec(before));
+    },
+    isOtherOwner: (text, end) => isOther(OWNER_AFTER.exec(text.slice(end))),
+    stripOtherSurfaces: (text) =>
+      text.replace(SURFACE_CLAUSE, (clause: string, lead: string, name) =>
+        // "A Beta vende no marketplace da Acme" comprova o da Acme.
+        isCompany(name) || mentionsCompany(clause) ? clause : `${lead} `,
+      ),
+    isOfficialSource(sourceUrl) {
+      if (!domain) return false;
+      const host = normalizeDomain(sourceUrl);
+      return host === domain || host.endsWith(`.${domain}`);
+    },
+  };
+}
