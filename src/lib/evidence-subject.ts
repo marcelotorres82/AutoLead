@@ -86,6 +86,9 @@ const SURFACE_CLAUSE = new RegExp(
   "gu",
 );
 
+const SURFACE_WORD =
+  /e-?commerce|loja\s+virtual|portal|login|checkout|aplica[çc](?:[ãa]o|[õo]es)\s+web|web\s+applications?|internet\s+banking|[áa]rea\s+do\s+cliente|site\s+transacional|marketplace|(?<!\p{L})apis?(?!\p{L})|openapi|swagger|open\s+(?:banking|finance|insurance)/giu;
+
 /** O ponto de "S.A." e "Ltda." não encerra a frase. Mantém as posições. */
 const maskLegalSuffix = (text: string) =>
   text
@@ -152,6 +155,23 @@ export function createSubjectMatcher(
         token === label || known.some((name) => name.tokens[0] === token),
     );
 
+  /**
+   * Numa frase de outra empresa, só fica a superfície ligada à pesquisada: em
+   * "A Beta opera e-commerce e usa a API da Acme", só "API da Acme".
+   */
+  const ownSurfaces = (clause: string): string =>
+    clause
+      .split(/,\s+|\s+(?:e|mas|and|but)\s+/u)
+      .filter(mentionsCompany)
+      .map((part) => {
+        const own = [...part.matchAll(SURFACE_WORD)]
+          .map((word) => part.slice(word.index))
+          .filter(mentionsCompany)
+          .at(-1);
+        return own ?? part;
+      })
+      .join(", ");
+
   return {
     isOtherSubject(text, start, end) {
       const before = sentenceBefore(text, start);
@@ -167,9 +187,9 @@ export function createSubjectMatcher(
         SURFACE_CLAUSE,
         (clause: string, start, first, comma, second) =>
           // "A Beta vende no marketplace da Acme" comprova o da Acme.
-          isCompany(first ?? second) || mentionsCompany(clause)
+          isCompany(first ?? second)
             ? clause
-            : `${start ?? comma ?? ""} `,
+            : `${start ?? comma ?? ""} ${ownSurfaces(clause)} `,
       ),
     isOfficialSource(sourceUrl) {
       if (!domain) return false;

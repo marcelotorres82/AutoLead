@@ -311,3 +311,47 @@ describe("listas, lugares, tecnologia e cargos não são outra empresa (#4)", ()
     );
   });
 });
+
+// Achado do Codex no PR #29.
+describe("frase de outra empresa que cita a pesquisada (#4)", () => {
+  it.each([
+    [
+      "WAAP",
+      "A Beta opera e-commerce e usa a API da Acme.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "API Security",
+      "A Beta opera e-commerce e usa a API da Acme.",
+      "CONFIRMED",
+    ],
+    [
+      "WAAP",
+      "A Beta opera e-commerce integrado à API da Acme.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "WAAP",
+      "A Beta tem portal, checkout e contrato com a Acme.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "WAAP",
+      "Beta operates e-commerce and uses Acme's API.",
+      "PENDING_QUALIFICATION",
+    ],
+    [
+      "API Security",
+      "Beta operates e-commerce and uses Acme's API.",
+      "CONFIRMED",
+    ],
+    ["WAAP", "A Beta tem lojas e vende no marketplace da Acme.", "CONFIRMED"],
+    [
+      "WAAP",
+      "A Beta tem lojas e vende no marketplace da empresa.",
+      "CONFIRMED",
+    ],
+  ] as const)("%s: %s", (product, claim, expected) => {
+    expect(status(product, [claim])).toBe(expected);
+  });
+});
