@@ -19,6 +19,8 @@ const oauthErrorMessages: Record<string, string> = {
     "O endereço de e-mail da conta Google precisa ser verificado.",
   google_oauth_failed:
     "Não foi possível concluir a autenticação com o Google. Tente novamente.",
+  auth_secret_missing:
+    "Login indisponível: configure AUTH_SECRET neste ambiente.",
   rate_limit: "Muitas tentativas de autenticação. Aguarde 15 minutos.",
 };
 

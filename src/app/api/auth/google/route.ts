@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { authSecretAvailable } from "@/lib/auth";
 import { env } from "@/lib/env";
 import {
   buildGoogleAuthorizationUrl,
@@ -22,6 +23,12 @@ export async function GET(request: Request) {
   if (!isGoogleOAuthConfigured() || !env.GOOGLE_CLIENT_ID) {
     return NextResponse.redirect(
       new URL("/login?error=google_not_configured", request.url),
+    );
+  }
+
+  if (!authSecretAvailable()) {
+    return NextResponse.redirect(
+      new URL("/login?error=auth_secret_missing", request.url),
     );
   }
 

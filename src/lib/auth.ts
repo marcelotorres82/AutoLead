@@ -1,7 +1,7 @@
 import { compare } from "bcryptjs";
 import { SignJWT, jwtVerify, type JWTPayload } from "jose";
 import { cookies } from "next/headers";
-import { env } from "@/lib/env";
+import { demoMode, env } from "@/lib/env";
 
 export const sessionCookie = "prospect-radar-session";
 export const PRIMARY_AUTHORIZED_EMAIL = "marcelotorres1982@gmail.com";
@@ -23,17 +23,33 @@ export type AppSessionPayload = JWTPayload & {
   role: "admin";
 };
 
-export function getAuthSecretKey() {
+/**
+ * As credenciais e o segredo de demonstração são públicos (estão no
+ * repositório). Fora do desenvolvimento, só valem onde não há dado real: build
+ * sem banco e fora da produção. Preview com banco e hospedagem fora da Vercel
+ * (sem VERCEL_ENV) contam como ambiente real.
+ */
+function demoAccessAllowed(): boolean {
+  if (process.env.NODE_ENV !== "production") return true;
+  return demoMode && process.env.VERCEL_ENV !== "production";
+}
+
+function configuredAuthSecret(): string | null {
   const configured = env.AUTH_SECRET?.trim();
-  if (configured && configured.length >= 16) {
-    return new TextEncoder().encode(configured);
-  }
-  if (
-    process.env.NODE_ENV === "production" &&
-    process.env.VERCEL_ENV === "production"
-  ) {
+  return configured && configured.length >= 16 ? configured : null;
+}
+
+/** Falso quando nenhuma sessão pode ser assinada neste ambiente. */
+export function authSecretAvailable(): boolean {
+  return configuredAuthSecret() !== null || demoAccessAllowed();
+}
+
+export function getAuthSecretKey() {
+  const configured = configuredAuthSecret();
+  if (configured) return new TextEncoder().encode(configured);
+  if (!demoAccessAllowed()) {
     throw new Error(
-      "AUTH_SECRET é obrigatória em ambiente de produção (mínimo de 16 caracteres).",
+      "AUTH_SECRET é obrigatória em produção e em qualquer ambiente com banco (mínimo de 16 caracteres).",
     );
   }
   return new TextEncoder().encode(fallbackDemoSecret);
@@ -133,6 +149,7 @@ export async function verifyCredentials(email: string, password: string) {
   );
 
   const isDemoLogin =
+    demoAccessAllowed() &&
     (process.env.NODE_ENV !== "production" || !hasValidPasswordConfig) &&
     normalizedEmail === "demo@prospectradar.local" &&
     password === "demo1234";
