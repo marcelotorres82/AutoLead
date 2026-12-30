@@ -13,6 +13,11 @@ import {
 } from "@/lib/domain";
 import { env, llmModelFor } from "@/lib/env";
 import {
+  isLiteralFromUnrelatedSource,
+  verifiedQuote,
+} from "@/lib/evidence-quote";
+import { criteriaKeys } from "@/lib/high-precision";
+import {
   aiLeadAnalysisSchema,
   type LeadResearchContext,
 } from "@/lib/lead-domain";
@@ -43,9 +48,9 @@ export function criteriaInstruction(criteria?: string) {
 }
 
 /** Formato esperado quando o provedor não aceita JSON Schema (Gemini sem schema, Groq). */
-export const COMPANY_JSON_FORMAT_HINT = `\nRetorne exclusivamente um objeto JSON no formato {"companies":[{"name":"...","tradeName":"...","domain":"...","vertical":"Business Services","subsegment":"Logística","coreBusiness":"...","classificationReason":"...","classificationSourceUrl":"https://...","operatesInBrazil":true,"brazilOperationEvidence":"...","brazilOperationSourceUrl":"https://...","city":"São Paulo","state":"SP","country":"Brasil","size":"Grande","employees":"1000+","linkedinUrl":"","criteriaMatch":"compatible","criteriaReason":"...","criteriaConfidence":80,"description":"...","solution":"WAAP","apiScore":70,"waapScore":75,"guardicoreScore":60,"breakdown":{"verticalFit":16,"sizeComplexity":12,"digitalPresence":16,"transactionalChannels":12,"recentSignals":10,"solutionFit":8,"evidenceQuality":4},"recommendation":"...","evidence":[{"kind":"fact","content":"...","sourceUrl":"https://..."}],"titles":["CTO","CISO"],"navigatorQuery":"...","tags":["brasil"]}]}.`;
+export const COMPANY_JSON_FORMAT_HINT = `\nRetorne exclusivamente um objeto JSON no formato {"companies":[{"name":"...","tradeName":"...","domain":"...","vertical":"Business Services","subsegment":"Logística","coreBusiness":"...","classificationReason":"...","classificationSourceUrl":"https://...","operatesInBrazil":true,"brazilOperationEvidence":"...","brazilOperationSourceUrl":"https://...","city":"São Paulo","state":"SP","country":"Brasil","size":"Grande","employees":"1000+","linkedinUrl":"","criteriaMatch":"compatible","criteriaReason":"...","criteriaConfidence":80,"description":"...","solution":"WAAP","apiScore":70,"waapScore":75,"guardicoreScore":60,"breakdown":{"verticalFit":16,"sizeComplexity":12,"digitalPresence":16,"transactionalChannels":12,"recentSignals":10,"solutionFit":8,"evidenceQuality":4},"recommendation":"...","evidence":[{"kind":"fact","criterion":"headcount","quote":"...","headcount":1200,"content":"","sourceUrl":"https://..."}],"titles":["CTO","CISO"],"navigatorQuery":"...","tags":["brasil"]}]}.`;
 
-const validCriteria = new Set(["headcount", "technology", "growth", "roadmap"]);
+const validCriteria = new Set<string>(criteriaKeys);
 const validEvidenceKinds = new Set(["fact", "signal", "hypothesis"]);
 
 function ensureMinLength(value: unknown, min: number, max: number, fallback: string) {
@@ -100,6 +105,12 @@ export function normalizeGeneratedScores(
             ? company.classificationSourceUrl
             : firstResultUrl;
 
+      const quotedCompany = {
+        names: [company.name, company.tradeName].filter(
+          (name): name is string => typeof name === "string",
+        ),
+        domain: typeof company.domain === "string" ? company.domain : "",
+      };
       const rawEvidence = Array.isArray(company.evidence)
         ? company.evidence
         : [];
@@ -107,10 +118,6 @@ export function normalizeGeneratedScores(
         .map((ev) => {
           if (!ev || typeof ev !== "object") return null;
           const record = ev as Record<string, unknown>;
-          const quote =
-            typeof record.quote === "string" && record.quote.trim().length >= 30
-              ? record.quote.trim().slice(0, 1200)
-              : null;
           const headcount =
             typeof record.headcount === "number" &&
             Number.isFinite(record.headcount) &&
@@ -136,11 +143,37 @@ export function normalizeGeneratedScores(
             validEvidenceKinds.has(record.kind)
               ? (record.kind as "fact" | "signal" | "hypothesis")
               : "fact";
-          const sourceUrl =
+          const declaredUrl =
             typeof record.sourceUrl === "string" &&
             record.sourceUrl.trim().length >= 8
               ? record.sourceUrl.trim().slice(0, 2048)
               : fallbackUrl;
+          const verified = verifiedQuote({
+            quote: record.quote,
+            sourceUrl: declaredUrl,
+            company: quotedCompany,
+            sources: sourceResults,
+          });
+          const quote = verified?.quote ?? null;
+          const sourceUrl = verified?.sourceUrl ?? declaredUrl;
+          if (
+            !quote &&
+            typeof record.content === "string" &&
+            isLiteralFromUnrelatedSource(
+              record.content,
+              quotedCompany,
+              sourceResults,
+            )
+          )
+            return null;
+          // Citação recusada e sem resumo: não sobra nada para registrar.
+          if (
+            !quote &&
+            typeof record.quote === "string" &&
+            record.quote.trim() &&
+            !(typeof record.content === "string" && record.content.trim())
+          )
+            return null;
           const content = ensureMinLength(
             record.content,
             10,
@@ -335,8 +368,14 @@ export function normalizeGeneratedScores(
   };
 }
 
+// Sem estes campos no schema o Gemini não devolve citação nem critério, e
+// nenhuma empresa passa em `qualifyCompany`. Campos sem valor vêm como
+// "none", "" ou 0 (evita uniões com null) e viram null na normalização.
 const geminiWireEvidenceSchema = z.object({
   kind: z.enum(["fact", "signal", "hypothesis"]),
+  criterion: z.enum([...criteriaKeys, "none"]),
+  quote: z.string(),
+  headcount: z.number(),
   content: z.string(),
   sourceUrl: z.string(),
 });
@@ -506,7 +545,7 @@ export class GeminiAiProvider implements AiProvider {
           const generationConfig: Record<string, unknown> = {
             responseMimeType: "application/json",
             temperature: 0.2,
-            maxOutputTokens: 6_000,
+            maxOutputTokens: 8_000,
           };
           if (useSchema) {
             generationConfig.responseJsonSchema = geminiResponseJsonSchema();

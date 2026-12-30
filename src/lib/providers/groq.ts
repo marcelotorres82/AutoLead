@@ -30,7 +30,10 @@ const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 // minuto, contando entrada e saída. Por isso o lote é menor que o do Gemini.
 const MAX_RESULTS = 12;
 const MAX_CONTENT_CHARS = 600;
-const MAX_INVENTORY = 40;
+// Com citações, mais empresas não cabem nos 3 mil tokens de saída e o JSON corta.
+const MAX_COMPANIES = 3;
+// Só evita sugestões repetidas: a gravação descarta duplicatas de qualquer forma.
+const MAX_INVENTORY = 25;
 export const GROQ_TIME_BUDGET_MS = 45_000;
 
 const chatResponseSchema = z.object({
@@ -130,7 +133,7 @@ export class GroqAiProvider implements AiProvider {
     }));
     const json = await this.chatJson({
       system: researchSystemInstruction(),
-      user: `Selecione até 6 empresas inéditas e priorizáveis.${criteriaInstruction(criteria)}${COMPANY_JSON_FORMAT_HINT} Não inclua nenhuma conta deste inventário: ${JSON.stringify(compactInventory)}. Analise estas fontes públicas:\n${JSON.stringify(compactResults)}`,
+      user: `Selecione até ${MAX_COMPANIES} empresas inéditas e priorizáveis.${criteriaInstruction(criteria)}${COMPANY_JSON_FORMAT_HINT} Não inclua nenhuma conta deste inventário: ${JSON.stringify(compactInventory)}. Analise estas fontes públicas:\n${JSON.stringify(compactResults)}`,
       temperature: 0.2,
       maxTokens: 3_000,
       label: "na análise de empresas",
