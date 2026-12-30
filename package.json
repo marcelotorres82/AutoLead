@@ -78,11 +78,11 @@
   },
   "overrides": {
     "@oclif/core": {
-      "minimatch": "11.0.12"
+      "minimatch": "11.0.31"
     },
     "@vercel/cli-auth": "0.4.3",
     "@vercel/queue": {
-      "minimatch": "11.0.12"
+      "minimatch": "11.0.31"
     },
     "@workflow/core": {
       "nanoid": "5.1.16"
