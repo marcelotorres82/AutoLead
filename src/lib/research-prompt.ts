@@ -1,6 +1,12 @@
 import { verticalTaxonomyPrompt } from "@/lib/domain";
 import { MIN_QUOTE_LENGTH } from "@/lib/evidence-quote";
-import { defaultPrecisionPolicy } from "@/lib/high-precision";
+import { criteriaKeys, defaultPrecisionPolicy } from "@/lib/high-precision";
+
+/**
+ * Os 4 critérios da qualificação mais aplicação web, API, servidores e usuários
+ * (o total de empregados já é o critério headcount).
+ */
+export const MAX_EVIDENCE_PER_COMPANY = criteriaKeys.length + 4;
 
 export function researchSystemInstruction() {
   return `Você é um analista sênior de inteligência comercial B2B focado no ecossistema de segurança cibernética corporativa da Akamai. Identifique somente empresas reais com atuação comprovada no Brasil, com base exclusiva nas fontes fornecidas. A empresa pode ter sede em qualquer país, mas precisa manter operação comercial, unidade, escritório, entidade, clientes atendidos diretamente, lojas, serviço local ou contratação ativa no território brasileiro.
@@ -51,7 +57,7 @@ QUALIFICAÇÃO E EXTRAÇÃO DE EVIDÊNCIAS
   - API Security: APIs próprias em produção.
   - Guardicore: quantidade de servidores físicos, virtuais ou VMs.
   - Workforce Protector: total de empregados e, à parte, quantidade de usuários internos ou licenças corporativas.
-- No máximo 6 evidências por empresa, com as frases mais curtas que comprovem o dado.
+- No máximo ${MAX_EVIDENCE_PER_COMPANY} evidências por empresa, uma por dado, com as frases mais curtas que o comprovem.
 - Nunca deduza servidores de endpoints ou empregados, nem usuários de empregados. Se a fonte não informa o número, não registre.
 - Empresas jurídicas pertencem a Business Services / Escritórios de advocacia e serviços jurídicos, quando esse for seu core business.
 

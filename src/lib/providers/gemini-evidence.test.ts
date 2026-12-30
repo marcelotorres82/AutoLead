@@ -18,6 +18,8 @@ const sentences = {
   technology: "A Acme investiu em cloud para modernizar os sistemas internos.",
   growth: "A Acme inaugurou uma unidade e abriu vagas de engenharia.",
   roadmap: "O plano da Acme prevê investir em cloud ao longo de 2027.",
+  web: "A Acme opera um e-commerce próprio em todo o Brasil.",
+  api: "A Acme publica APIs próprias em produção para integração.",
 };
 const source = {
   title: "Relatório",
@@ -154,5 +156,22 @@ describe("evidências devolvidas pela IA", () => {
       ) as { companies: AnalyzedCompany[] };
       expect(JSON.stringify(batch.companies[0].evidence)).not.toContain("900");
     }
+  });
+
+  it("cabem os quatro critérios e os quatro dados de produto", () => {
+    expect(researchSystemInstruction()).toContain("No máximo 8 evidências");
+    const company = normalize([
+      wire(sentences.headcount, "headcount", 1501),
+      wire(sentences.technology, "technology"),
+      wire(sentences.growth, "growth"),
+      wire(sentences.roadmap, "roadmap"),
+      wire(sentences.servers),
+      wire(sentences.users),
+      wire(sentences.web),
+      wire(sentences.api),
+    ]);
+    expect(company.evidence.map((item) => item.quote).sort()).toEqual(
+      Object.values(sentences).sort(),
+    );
   });
 });
