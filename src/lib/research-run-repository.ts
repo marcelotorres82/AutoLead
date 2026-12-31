@@ -3,7 +3,7 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { researchRuns, researchStageRuns } from "@/db/schema";
-import { insertRunWithinQuota } from "@/lib/search-quota";
+import { insertRunWithinQuota, requeueUnstartedRun } from "@/lib/search-quota";
 
 export type ResearchRunMetadata = {
   criteria?: string;
@@ -13,6 +13,8 @@ export type ResearchRunMetadata = {
   researchType?: "companies" | "leads" | "company-refresh";
   companyId?: string;
   companyName?: string;
+  /** O workflow não chegou a iniciar: a execução pode voltar para a fila. */
+  startFailed?: boolean;
 };
 
 export type ResearchRunView = {
@@ -100,7 +102,20 @@ export async function createResearchRun(
     .from(researchRuns)
     .where(and(eq(researchRuns.runDate, date), eq(researchRuns.kind, kind)))
     .limit(1);
-  if (existing) return { run: toView(existing), created: false };
+  if (existing) {
+    const { startFailed } = (existing.metadata ?? {}) as ResearchRunMetadata;
+    if (existing.status !== "failed" || startFailed !== true)
+      return { run: toView(existing), created: false };
+    const requeued = await requeueUnstartedRun({
+      id: existing.id,
+      date,
+      kind,
+    });
+    // Relê também quando outro reenvio a reiniciou primeiro.
+    const run = await getResearchRun(existing.id);
+    if (!run) throw new Error("Falha ao reiniciar a pesquisa");
+    return { run, created: requeued };
+  }
   // Uma execução já registrada volta acima, sem depender da quota.
   const id = await insertRunWithinQuota({
     date,
@@ -195,6 +210,27 @@ export async function updateResearchRunMetadata(
       updatedAt: new Date(),
     })
     .where(eq(researchRuns.id, id));
+}
+
+/**
+ * Marca que o workflow não iniciou, só se a execução ainda está na fila:
+ * `start()` pode falhar depois de o workflow ter sido aceito e começado.
+ * Devolve `false` se ela já saiu da fila.
+ */
+export async function markResearchRunStartFailed(id: string, message: string) {
+  const patch = { stage: "failed", progress: 100, startFailed: true };
+  const updated = await getDb()
+    .update(researchRuns)
+    .set({
+      status: "failed",
+      errors: [message],
+      metadata: sql`coalesce(${researchRuns.metadata}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
+      completedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(researchRuns.id, id), eq(researchRuns.status, "queued")))
+    .returning({ id: researchRuns.id });
+  return updated.length > 0;
 }
 
 export async function markResearchRunFailed(id: string, message: string) {

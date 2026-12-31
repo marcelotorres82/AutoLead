@@ -86,6 +86,15 @@ describe("handleTelegramText /pesquisar", () => {
     );
   });
 
+  it("pesquisa que já falhou não é anunciada como iniciada", async () => {
+    enqueueResearchMock.mockResolvedValue({ status: "failed" });
+
+    await handleTelegramText("1", "/pesquisar geral", 46);
+
+    expect(sendTelegramMessageMock).toHaveBeenCalledTimes(1);
+    expect(sendTelegramMessageMock.mock.calls[0][1]).toContain("falhou");
+  });
+
   it("outros erros continuam subindo para o webhook reenviar", async () => {
     enqueueResearchMock.mockRejectedValue(new Error("banco fora"));
 

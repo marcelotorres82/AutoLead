@@ -17,7 +17,10 @@ import {
 import { recordAuditLog } from "@/lib/audit-log";
 import { dateInSaoPaulo, type Solution } from "@/lib/domain";
 import { enqueueResearch } from "@/lib/enqueue-research";
-import { researchSearchesSql } from "@/lib/search-quota";
+import {
+  insertAgentTaskWithinQuota,
+  researchSearchesSql,
+} from "@/lib/search-quota";
 import { env, integrationStatus } from "@/lib/env";
 import {
   calculateEvidenceFirstScores,
@@ -682,24 +685,24 @@ export async function runAgentTask(input: {
     input.idempotencyKey ??
     `${input.agentName}:${dateInSaoPaulo(now)}:${Date.now()}`;
 
-  const [task] = await db
-    .insert(agentTasks)
-    .values({
-      agentName: input.agentName,
-      taskType: input.trigger ?? "manual",
-      status: "RUNNING",
-      idempotencyKey,
-      dryRun,
-      attempts: 1,
-      leaseOwner: `atlas-${process.pid}`,
-      leaseExpiresAt: new Date(now.getTime() + LEASE_TTL_MS),
-      startedAt: now,
-      input: { trigger: input.trigger ?? "manual", dryRun },
-    })
-    .onConflictDoNothing({ target: agentTasks.idempotencyKey })
-    .returning();
+  // A checagem acima só evita trabalho; quem decide é esta, atômica com o
+  // registro. As buscas do ARGUS são reservadas pela pesquisa que ele cria.
+  const planned = dryRun ? 0 : def.defaultMaxSearchesPerRun;
+  const taskId = await insertAgentTaskWithinQuota({
+    date: dateInSaoPaulo(now),
+    agentName: input.agentName,
+    taskType: input.trigger ?? "manual",
+    idempotencyKey,
+    dryRun,
+    leaseOwner: `atlas-${process.pid}`,
+    leaseExpiresAt: new Date(now.getTime() + LEASE_TTL_MS),
+    startedAt: now,
+    input: { trigger: input.trigger ?? "manual", dryRun },
+    planned,
+    reserved: input.agentName === "ARGUS" ? 0 : planned,
+  });
 
-  if (!task) {
+  if (!taskId) {
     return { status: "duplicate" as const, idempotencyKey };
   }
 
@@ -861,7 +864,7 @@ export async function runAgentTask(input: {
         leaseExpiresAt: null,
         updatedAt: completedAt,
       })
-      .where(eq(agentTasks.id, task.id));
+      .where(eq(agentTasks.id, taskId));
 
     await db
       .insert(agentControls)
@@ -892,7 +895,7 @@ export async function runAgentTask(input: {
       actorEmail: input.actorEmail,
       action: "AGENT_TASK_COMPLETED",
       entity: "agent_tasks",
-      entityId: task.id,
+      entityId: taskId,
       metadata: {
         agentName: input.agentName,
         dryRun,
@@ -904,7 +907,7 @@ export async function runAgentTask(input: {
 
     return {
       status: "completed" as const,
-      taskId: task.id,
+      taskId,
       dryRun,
       durationMs,
       resultCount,
@@ -927,7 +930,7 @@ export async function runAgentTask(input: {
         leaseExpiresAt: null,
         updatedAt: failedAt,
       })
-      .where(eq(agentTasks.id, task.id));
+      .where(eq(agentTasks.id, taskId));
 
     await db
       .insert(agentControls)
@@ -956,7 +959,7 @@ export async function runAgentTask(input: {
       actorEmail: input.actorEmail,
       action: "AGENT_TASK_FAILED",
       entity: "agent_tasks",
-      entityId: task.id,
+      entityId: taskId,
       metadata: { agentName: input.agentName, error: sanitized },
     });
 

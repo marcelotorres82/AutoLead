@@ -11,7 +11,12 @@ import * as schema from "@/db/schema";
 type Query = { sql: string; params: unknown[] };
 const batches: Query[][] = [];
 let inserted: { id: string }[] = [];
-let state = { used: 0, quota: 48, taken: false };
+let state: {
+  used: number;
+  quota: number;
+  taken?: boolean;
+  unstarted?: boolean;
+} = { used: 0, quota: 48, taken: false };
 
 const proxy = drizzle(async () => ({ rows: [] }), { schema });
 const db = Object.assign(proxy, {
@@ -26,8 +31,10 @@ const db = Object.assign(proxy, {
 vi.mock("@/db", () => ({ getDb: () => db, isDatabaseConfigured: () => true }));
 
 const {
+  insertAgentTaskWithinQuota,
   insertRunWithinQuota,
   recordRunSearches,
+  requeueUnstartedRun,
   PLANNED_SEARCHES,
   plannedSearchesForKind,
   SearchQuotaExceededError,
@@ -104,5 +111,48 @@ describe("quota diária de buscas ao enfileirar", () => {
       expect(planned).toBeLessThanOrEqual(
         GLOBAL_DEFAULT_LIMITS.maxSearchesPerRun,
       );
+  });
+
+  const task = {
+    date: "2026-12-27",
+    agentName: "HUNTER",
+    taskType: "manual",
+    idempotencyKey: "HUNTER:1",
+    dryRun: false,
+    leaseOwner: "teste",
+    leaseExpiresAt: new Date("2026-12-27T12:10:00Z"),
+    startedAt: new Date("2026-12-27T12:00:00Z"),
+    input: {},
+    planned: 4,
+    reserved: 4,
+  };
+
+  it("agente reserva as buscas sob a mesma trava, ao registrar a tarefa", async () => {
+    inserted = [{ id: "task-1" }];
+    await expect(insertAgentTaskWithinQuota(task)).resolves.toBe("task-1");
+    const [lock, insert] = batches[0];
+    expect(lock.sql).toContain("pg_advisory_xact_lock");
+    expect(insert.sql).toMatch(/search_count\)[\s\S]+where[\s\S]+<=/);
+  });
+
+  it("agente sem quota é recusado; chave repetida é duplicata", async () => {
+    state = { used: 46, quota: 48, taken: false };
+    await expect(insertAgentTaskWithinQuota(task)).rejects.toThrow("46/48");
+    state = { used: 48, quota: 48, taken: true };
+    await expect(insertAgentTaskWithinQuota(task)).resolves.toBeNull();
+  });
+
+  it("reinicia só a execução que nunca iniciou, e dentro da quota", async () => {
+    const run = { id: "run-1", date: "2026-12-27", kind: "telegram-1" };
+    inserted = [{ id: "run-1" }];
+    await expect(requeueUnstartedRun(run)).resolves.toBe(true);
+    expect(batches[0][1].sql).toContain("startFailed");
+    inserted = [];
+    state = { used: 8, quota: 48, unstarted: false };
+    await expect(requeueUnstartedRun(run)).resolves.toBe(false);
+    state = { used: 48, quota: 48, unstarted: true };
+    await expect(requeueUnstartedRun(run)).rejects.toBeInstanceOf(
+      SearchQuotaExceededError,
+    );
   });
 });

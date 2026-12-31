@@ -103,6 +103,90 @@ export async function insertRunWithinQuota(input: {
 }
 
 /**
+ * Registra a tarefa do agente só se as buscas planejadas couberem na quota,
+ * sob a mesma trava das pesquisas. `reserved` já entra em `search_count`: a
+ * tarefa em andamento conta pelo máximo, e a conclusão grava o valor real. Se
+ * o processo morrer, a reserva fica, porque as buscas podem ter sido feitas.
+ * Devolve `null` se a chave de idempotência já foi usada.
+ */
+export async function insertAgentTaskWithinQuota(input: {
+  date: string;
+  agentName: string;
+  taskType: string;
+  idempotencyKey: string;
+  dryRun: boolean;
+  leaseOwner: string;
+  leaseExpiresAt: Date;
+  startedAt: Date;
+  input: Record<string, unknown>;
+  /** Buscas que precisam caber na quota; 0 não depende dela. */
+  planned: number;
+  /** Buscas contadas nesta tarefa (0 quando a pesquisa criada já as conta). */
+  reserved: number;
+}): Promise<string | null> {
+  const db = getDb();
+  const { date, planned, idempotencyKey } = input;
+  const [, inserted, state] = await db.batch([
+    db.execute(quotaLockSql),
+    db.execute<{ id: string }>(sql`
+      insert into ${agentTasks} (agent_name, task_type, status, idempotency_key,
+        dry_run, attempts, lease_owner, lease_expires_at, started_at, input, search_count)
+      select ${input.agentName}::text, ${input.taskType}::text, 'RUNNING', ${idempotencyKey}::text,
+        ${input.dryRun}::boolean, 1, ${input.leaseOwner}::text,
+        ${input.leaseExpiresAt.toISOString()}::timestamptz, ${input.startedAt.toISOString()}::timestamptz,
+        ${JSON.stringify(input.input)}::jsonb, ${input.reserved}::int
+      where ${planned}::int = 0
+        or ${usedSearchesSql(date)} + ${planned}::int <= ${dailyLimitSql}
+      on conflict (idempotency_key) do nothing
+      returning id`),
+    db.execute<{ used: number; quota: number; taken: boolean }>(sql`
+      select ${usedSearchesSql(date)} as used, ${dailyLimitSql} as quota,
+        exists(select 1 from ${agentTasks}
+          where ${agentTasks.idempotencyKey} = ${idempotencyKey}) as taken`),
+  ]);
+  const id = inserted.rows[0]?.id;
+  if (id) return id;
+  const { used, quota, taken } = state.rows[0];
+  if (taken) return null;
+  throw new SearchQuotaExceededError(used, quota, planned);
+}
+
+/**
+ * Devolve à fila uma execução cujo workflow nunca iniciou, se ela couber na
+ * quota. O UPDATE condicional garante que só um de vários reenvios a reinicie.
+ * Devolve `false` se ela não está (ou não está mais) nesse estado.
+ */
+export async function requeueUnstartedRun(run: {
+  id: string;
+  date: string;
+  kind: string;
+}): Promise<boolean> {
+  const db = getDb();
+  const planned = plannedSearchesForKind(run.kind);
+  const unstarted = sql`${researchRuns.id} = ${run.id}::uuid
+    and ${researchRuns.status} = 'failed'
+    and coalesce(${researchRuns.searchCount}, 0) = 0
+    and ${researchRuns.metadata} ->> 'startFailed' = 'true'`;
+  const [, updated, state] = await db.batch([
+    db.execute(quotaLockSql),
+    db.execute<{ id: string }>(sql`
+      update ${researchRuns}
+      set status = 'queued', errors = '[]'::jsonb, completed_at = null, updated_at = now(),
+        metadata = (metadata - 'startFailed') || '{"stage":"queued","progress":5}'::jsonb
+      where ${unstarted}
+        and ${usedSearchesSql(run.date)} + ${planned}::int <= ${dailyLimitSql}
+      returning id`),
+    db.execute<{ used: number; quota: number; unstarted: boolean }>(sql`
+      select ${usedSearchesSql(run.date)} as used, ${dailyLimitSql} as quota,
+        exists(select 1 from ${researchRuns} where ${unstarted}) as unstarted`),
+  ]);
+  if (updated.rows.length) return true;
+  const { used, quota, unstarted: waiting } = state.rows[0];
+  if (!waiting) return false;
+  throw new SearchQuotaExceededError(used, quota, planned);
+}
+
+/**
  * Soma buscas ao total da execução, antes de fazê-las. A primeira tentativa
  * usa a reserva feita ao enfileirar; cada nova tentativa do workflow repete as
  * buscas e por isso precisa caber na quota de novo, sob a mesma trava.
