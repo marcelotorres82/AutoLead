@@ -265,3 +265,37 @@ export function isCurrentQualification(
     )
   );
 }
+
+/**
+ * Critérios que a nova rodada não encontrou mantêm a prova já auditada enquanto
+ * ela estiver na janela temporal: não achar de novo não é prova em contrário.
+ */
+export function carryCurrentCriteria(
+  previous: QualificationReport | undefined,
+  next: QualificationReport,
+  now = new Date(),
+): QualificationReport {
+  if (previous?.version !== precisionVersion) return next;
+  const breakdown = { ...next.breakdown };
+  for (const key of criteriaKeys) {
+    if (breakdown[key].evidence.length) continue;
+    const evidence = (previous.breakdown?.[key]?.evidence ?? []).filter(
+      (item) =>
+        isRecentEvidence(
+          item.publishedAt,
+          now,
+          key === "growth" ? next.policy.recentDays : 730,
+        ),
+    );
+    if (evidence.length)
+      breakdown[key] = { score: weights[key], max: weights[key], evidence };
+  }
+  const missing = criteriaKeys.filter((key) => !breakdown[key].evidence.length);
+  return {
+    ...next,
+    breakdown,
+    score: criteriaKeys.reduce((sum, key) => sum + breakdown[key].score, 0),
+    reasons: missing.map((key) => `Sem comprovação: ${key}`),
+    qualified: missing.length === 0,
+  };
+}

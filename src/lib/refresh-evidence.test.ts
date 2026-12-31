@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evidenceIdFor,
   quotedEvidenceForCompany,
+  repeatsQuote,
 } from "@/lib/refresh-evidence";
 
 // Dados fictícios de teste, não empresas reais.
@@ -89,6 +90,37 @@ describe("quotedEvidenceForCompany", () => {
     expect(quotes([item(quote, news.url), item(quote, news.url)])).toEqual([
       quote,
     ]);
+  });
+});
+
+describe("domínio compartilhado", () => {
+  it.each([
+    ["gov.br", "https://www.gov.br/fazenda/ti"],
+    ["sp.gov.br", "https://cidade.sp.gov.br/ti"],
+  ])("%s exige o nome do órgão no trecho", (domain, url) => {
+    const text = "A secretaria mantém 120 servidores virtuais em produção.";
+    const run = (names: string[]) =>
+      quotedEvidenceForCompany(
+        [item(text, url)],
+        [{ title: "TI", url, content: text }],
+        { names, domain },
+      ).length;
+    expect(run(["Órgão Teste"])).toBe(0);
+    expect(run(["Secretaria"])).toBe(0);
+    expect(run(["secretaria"])).toBe(1);
+  });
+});
+
+describe("repeatsQuote", () => {
+  const base = "Nossa operação conta com 80 servidores virtuais";
+  it("trata recortes do mesmo trecho como repetidos", () => {
+    expect(repeatsQuote(`${base}.`, base)).toBe(true);
+    expect(repeatsQuote(base, `${base} em produção.`)).toBe(true);
+    expect(repeatsQuote(`${base} em produção.`, base)).toBe(true);
+  });
+  it("mantém recorte com número novo e trecho diferente", () => {
+    expect(repeatsQuote(`${base} e 1.800 funcionários`, base)).toBe(false);
+    expect(repeatsQuote("Outro trecho qualquer da página", base)).toBe(false);
   });
 });
 

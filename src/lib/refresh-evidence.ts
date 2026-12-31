@@ -9,6 +9,10 @@ import type { SearchResult } from "@/lib/providers/types";
 type EvidenceItem = AnalyzedCompany["evidence"][number];
 export type QuotedEvidence = EvidenceItem & { quote: string };
 
+/** Domínios de vários órgãos: o endereço sozinho não identifica o dono do dado. */
+const SHARED_DOMAIN =
+  /^(?:[a-z]{2}\.)?(?:gov|jus|leg|mp|mil|def|edu|com|org|net)\.br$/;
+
 const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
 const withoutAccents = (value: string) =>
   value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -33,6 +37,25 @@ function mentionsCompany(text: string, name: string) {
   );
 }
 
+const numbersIn = (value: string) => value.match(/\d+(?:[.,]\d+)*/g) ?? [];
+
+/**
+ * O mesmo trecho recortado de outro jeito ("... em produção" e "... em
+ * produção."). Contaria como mais uma prova na nota. Um recorte maior só entra
+ * quando traz número que o anterior não tinha.
+ */
+export function repeatsQuote(quote: string, known: string) {
+  const bare = (value: string) =>
+    collapse(value).replace(/^[\s"'“”.,;:]+|[\s"'“”.,;:!]+$/g, "");
+  const next = bare(quote);
+  const previous = bare(known);
+  if (!next || !previous) return next === previous;
+  if (previous.includes(next)) return true;
+  if (!next.includes(previous)) return false;
+  const seen = new Set(numbersIn(previous));
+  return numbersIn(next).every((value) => seen.has(value));
+}
+
 /**
  * Evidências da atualização que podem ser gravadas na ficha: citação que existe
  * literalmente na fonte indicada e que está no site da empresa ou contém o nome
@@ -47,19 +70,27 @@ export function quotedEvidenceForCompany(
   const sourceByUrl = new Map(sources.map((source) => [source.url, source]));
   const domain = normalizeDomain(company.domain);
   const names = company.names.filter((name): name is string => Boolean(name));
-  const accepted = new Map<string, QuotedEvidence>();
+  const accepted: QuotedEvidence[] = [];
   for (const item of evidence) {
     const quote = collapse(item.quote ?? "");
     const source = sourceByUrl.get(item.sourceUrl);
     if (!source || !quote || item.kind === "hypothesis") continue;
     if (!collapse(source.content).includes(quote)) continue;
     const host = normalizeDomain(source.url);
-    const own = !!domain && (host === domain || host.endsWith(`.${domain}`));
+    const own =
+      !!domain &&
+      !SHARED_DOMAIN.test(domain) &&
+      (host === domain || host.endsWith(`.${domain}`));
     if (!own && !names.some((name) => mentionsCompany(quote, name))) continue;
-    const key = `${source.url}\n${quote}`;
-    if (!accepted.has(key)) accepted.set(key, { ...item, quote });
+    if (
+      !accepted.some(
+        (other) =>
+          other.sourceUrl === source.url && repeatsQuote(quote, other.quote),
+      )
+    )
+      accepted.push({ ...item, quote });
   }
-  return [...accepted.values()];
+  return accepted;
 }
 
 /**
