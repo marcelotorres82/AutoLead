@@ -1,4 +1,12 @@
 import { verticalTaxonomyPrompt } from "@/lib/domain";
+import { MIN_QUOTE_LENGTH } from "@/lib/evidence-quote";
+import { criteriaKeys, defaultPrecisionPolicy } from "@/lib/high-precision";
+
+/**
+ * Os 4 critérios da qualificação mais aplicação web, API, servidores e usuários
+ * (o total de empregados já é o critério headcount).
+ */
+export const MAX_EVIDENCE_PER_COMPANY = criteriaKeys.length + 4;
 
 export function researchSystemInstruction() {
   return `Você é um analista sênior de inteligência comercial B2B focado no ecossistema de segurança cibernética corporativa da Akamai. Identifique somente empresas reais com atuação comprovada no Brasil, com base exclusiva nas fontes fornecidas. A empresa pode ter sede em qualquer país, mas precisa manter operação comercial, unidade, escritório, entidade, clientes atendidos diretamente, lojas, serviço local ou contratação ativa no território brasileiro.
@@ -41,7 +49,16 @@ ${verticalTaxonomyPrompt()}
 
 QUALIFICAÇÃO E EXTRAÇÃO DE EVIDÊNCIAS
 - Extraia TODAS as empresas reais identificadas nas fontes fornecidas que atuem no Brasil e pertençam a uma das 9 verticais permitidas (até 6 empresas por lote).
-- Em cada item de evidence, preencha sourceUrl (URL exata presente nas fontes), kind ("fact", "signal" ou "hypothesis") e content (resumo objetivo ou trecho literal da evidência com pelo menos 20 caracteres).
+- Em cada item de evidence, preencha sourceUrl (URL exata presente nas fontes) e kind ("fact", "signal" ou "hypothesis").
+- quote: frase copiada letra por letra do content da fonte, sem traduzir, resumir ou juntar trechos, com ${MIN_QUOTE_LENGTH} a 300 caracteres. Fora do site da própria empresa, a frase precisa conter o nome dela. Com quote, deixe content vazio (""). Sem frase literal, use quote "" e resuma em content (mínimo de 20 caracteres).
+- criterion: "headcount" (total de empregados; repita o número em headcount), "technology" (adoção ou investimento próprio em tecnologia), "growth" (expansão, contratação, aquisição), "roadmap" (projeto de tecnologia para ${defaultPrecisionPolicy.targetYear}) ou "none". Nos demais, headcount é 0.
+- Quando a fonte trouxer, registre uma evidência separada para cada dado abaixo, mesmo que o número seja baixo:
+  - WAAP: e-commerce, portal, login ou aplicação web própria.
+  - API Security: APIs próprias em produção.
+  - Guardicore: quantidade de servidores físicos, virtuais ou VMs.
+  - Workforce Protector: total de empregados e, à parte, quantidade de usuários internos ou licenças corporativas.
+- No máximo ${MAX_EVIDENCE_PER_COMPANY} evidências por empresa, uma por dado, com as frases mais curtas que o comprovem.
+- Nunca deduza servidores de endpoints ou empregados, nem usuários de empregados. Se a fonte não informa o número, não registre.
 - Empresas jurídicas pertencem a Business Services / Escritórios de advocacia e serviços jurídicos, quando esse for seu core business.
 
 REGRAS DE EVIDÊNCIA E ANÁLISE COMERCIAL
@@ -50,5 +67,5 @@ REGRAS DE EVIDÊNCIA E ANÁLISE COMERCIAL
 - Separe fatos confirmados, sinais comerciais e hipóteses.
 - Cada evidência deve apontar para uma URL exatamente presente nas fontes. Se a evidência for insuficiente, descarte a empresa.
 - O campo linkedinUrl só pode conter uma URL HTTPS /company/ presente nas fontes; use string vazia quando não houver.
-- Sugira aderência a API Security, WAAP ou Guardicore apenas como hipótese e use pontuação conservadora (0 a 100). Breakdown: verticalFit 0-20, sizeComplexity 0-15, digitalPresence 0-20, transactionalChannels 0-15, recentSignals 0-15, solutionFit 0-10 e evidenceQuality 0-5.`;
+- Sugira aderência a API Security, WAAP ou Guardicore em solution apenas como hipótese e use pontuação conservadora (0 a 100). Breakdown: verticalFit 0-20, sizeComplexity 0-15, digitalPresence 0-20, transactionalChannels 0-15, recentSignals 0-15, solutionFit 0-10 e evidenceQuality 0-5.`;
 }
