@@ -1,4 +1,9 @@
 import type { EvidenceRecord } from "@/lib/evidence-intelligence";
+import {
+  createSubjectMatcher,
+  type CompanyIdentity,
+  type SubjectMatcher,
+} from "@/lib/evidence-subject";
 import { PURCHASE_FIT_MIN_THRESHOLD } from "@/lib/purchase-fit";
 
 /**
@@ -48,6 +53,11 @@ export type MetricObservation = {
   date?: string;
   decisive: boolean;
   ignoredReason?: string;
+  /**
+   * Fato verificado cujo sujeito é um nome que não bate com a empresa. Pode ser
+   * marca própria: não confirma nem reprova, mas um valor baixo impede confirmar.
+   */
+  otherSubject?: boolean;
 };
 
 export type ProductEvidenceRef = {
@@ -152,17 +162,19 @@ const LIST_LINK =
 const RIVAL = String.raw`(?:empresas?\s+)?(?:rival|rivais|concorrentes?|competitors?)(?:\s+(?:diret[oa]s?|loca(?:l|is)|naciona(?:l|is)|do\s+setor)(?!\p{L}))?`;
 const PARTNER = String.raw`(?:empresas?\s+)?(?:parceir[oa]s?|fornecedor(?:as?|es)?|partners?|suppliers?|vendors?)`;
 const PROPER_NAME = String.raw`(?:\s+(?:(?:e|and)\s+)?\p{Lu}[\p{L}\d]*){0,4}`;
+/** "Concorrentes como Beta, Gama e Delta". */
+const EXAMPLES = String.raw`(?:,?\s+(?:como|such\s+as|like)\s+(?:[ao]s?\s+)?\p{Lu}[\p{L}\d]*(?:(?:,\s+|\s+(?:e|and)\s+|\s+)(?:[ao]s?\s+)?\p{Lu}[\p{L}\d]*){0,5},?)?`;
 const DETERMINER = String.raw`(?:[AaOo]s?|[Uu]ma?|[Ss]uas?|[Ss]eus?|[Nn]oss[oa]s?|[Oo]utr[oa]s|[Tt]od[oa]s\s+[ao]s|[Tt]he|[Ii]ts|[Oo]ur|[Tt]heir)\s+(?:principa(?:l|is)\s+|maior(?:es)?\s+|main\s+)?`;
 /**
  * Plural dispensa artigo: "Concorrentes têm 5.000 funcionários". Com verbo no
  * singular o sujeito é a empresa: "após superar rivais e concorrentes tem 5.000".
  */
-const BARE_RIVALS = String.raw`(?:[Ee]mpresas\s+)?(?:[Rr]ivais|[Cc]oncorrentes|[Cc]ompetitors)(?!\s+(?:(?:hoje|j[áa]|atualmente|tamb[ée]m|now|currently|also)\s+)?(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta|soma|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|has|employs|operates|offers|publishes)(?!\p{L}))`;
+const BARE_RIVALS = String.raw`(?:[Ee]mpresas\s+)?(?:[Rr]ivais|[Cc]oncorrentes|[Cc]ompetitors)${EXAMPLES}(?!\s+(?:(?:hoje|j[áa]|atualmente|tamb[ée]m|now|currently|also)\s+)?(?:tem|tinha|possui|mant[ée]m|emprega|opera|conta|soma|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|has|employs|operates|offers|publishes)(?!\p{L}))`;
 /**
  * Parceiro e fornecedor só sem nome: "a fornecedora Acme" pode ser a própria
  * empresa pesquisada.
  */
-const THIRD_PARTY_NAME = String.raw`(?:${DETERMINER}(?:${RIVAL}${PROPER_NAME}|${PARTNER})|${BARE_RIVALS})`;
+const THIRD_PARTY_NAME = String.raw`(?:${DETERMINER}(?:${RIVAL}(?:${PROPER_NAME}|${EXAMPLES})|${PARTNER})|${BARE_RIVALS})`;
 /**
  * Terceiro como sujeito: abre a oração ou é retomado por "que". Em "depois de
  * comprar a rival tem 1.400", o sujeito é a empresa.
@@ -205,7 +217,9 @@ const STATE_CODE = String.raw`(?:A[CLMP]|BA|CE|DF|ES|GO|M[AGT]|P[ABEI]|R[JNORS]|
 const CITY = String.raw`(?:Natal|Santos|Sorocaba|Ribeir[ãa]o\s+Preto|S[ãa]o\s+Jos[ée]\s+d(?:os\s+Campos|o\s+Rio\s+Preto|os\s+Pinhais)|S[ãa]o\s+Bernardo(?:\s+do\s+Campo)?|Santo\s+Andr[ée]|S[ãa]o\s+Caetano(?:\s+do\s+Sul)?|Diadema|Mau[áa]|Jundia[íi]|Piracicaba|Bauru|Cajamar|Taubat[ée]|Niter[óo]i|Duque\s+de\s+Caxias|Nova\s+Igua[çc]u|S[ãa]o\s+Gon[çc]alo|Petr[óo]polis|Maca[ée]|Volta\s+Redonda|Juiz\s+de\s+Fora|Montes\s+Claros|Ipatinga|Extrema|Londrina|Maring[áa]|Cascavel|Ponta\s+Grossa|Blumenau|Chapec[óo]|Itaja[íi]|Jaragu[áa]\s+do\s+Sul|Crici[úu]ma|Caxias\s+do\s+Sul|Novo\s+Hamburgo|Canoas|Pelotas|Feira\s+de\s+Santana|Cama[çc]ari|Olinda|Caruaru|Campina\s+Grande|Mossor[óo]|Juazeiro(?:\s+do\s+Norte)?|An[áa]polis|Aparecida\s+de\s+Goi[âa]nia|Rondon[óo]polis|Dourados|Tr[êe]s\s+Lagoas|Vila\s+Velha|Serra)`;
 /** Qualquer município seguido da sigla: "Pindamonhangaba (SP)", "Itu/SP". */
 const CITY_WITH_STATE = String.raw`\p{Lu}\p{L}+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}\p{L}+){0,3}(?:\s*[-–/,]\s*${STATE_CODE}|\s+${STATE_CODE}|\s*\(${STATE_CODE}\))`;
-const IN_REGION = String.raw`(?:(?:[Ee]m|[Ii]n)\s+(?:${CITY_WITH_STATE}|${CITY})|(?:[Ee]m|[Nn][oa]|[Ii]n)\s+(?:${REGION}|${STATE_CODE}))`;
+/** "Na cidade de Santos": o tipo do lugar dispensa a lista fechada. */
+const NAMED_PLACE = String.raw`(?:(?:[Nn]a\s+cidade|[Nn]o\s+(?:munic[íi]pio|estado))\s+d[aeo]|[Ii]n\s+the\s+(?:city|state)\s+of)\s+\p{Lu}\p{L}+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}\p{L}+){0,3}`;
+const IN_REGION = String.raw`(?:${NAMED_PLACE}|(?:[Ee]m|[Ii]n)\s+(?:${CITY_WITH_STATE}|${CITY})|(?:[Ee]m|[Nn][oa]|[Ii]n)\s+(?:${REGION}|${STATE_CODE}))`;
 /** Resto do nome do lugar: "Santos (SP)", "São Bernardo do Campo", "Itu/SP". */
 const REGION_TAIL = String.raw`(?:\s+d[aeo]s?\s+\p{Lu}\p{L}+)?(?:\s*[-–/,(]?\s*(?:${STATE_CODE}|PR|MS)\)?(?!\p{L}))?`;
 /** "Em São Paulo, [a empresa] tem 1.400": abre a frase e vai até o número. */
@@ -221,6 +235,10 @@ const REGION_AFTER = new RegExp(
   `^(?:\\s+(?:in)?diretos)?\\s+${IN_REGION}(?!\\p{L})(?!\\s+(?!${STATE_CODE}(?!\\p{L}))\\p{Lu})(?!${REGION_TAIL},?\\s+(?:sua|its)\\s+(?:[úu]nica|only))`,
   "u",
 );
+
+/** O local cobre a empresa inteira: "onde fica sua única fábrica". */
+const WHOLE_COMPANY_AFTER =
+  /^[^.;]{0,60}?,\s+(?:onde\s+(?:fica|est[áa])\s+(?:a\s+)?sua\s+[úu]nica|seu\s+quadro\s+total)(?!\p{L})/u;
 
 /** Verbo de total colado ao número: "... e tem 1.400 funcionários". */
 const STOCK_ANCHOR = new RegExp(
@@ -295,8 +313,8 @@ function countScope(
     SUBSET_AFTER.test(after) ||
     SUBSET_VERB.test(before) ||
     SUBSET_SITE.test(before) ||
-    REGION_AFTER.test(after) ||
-    REGION_BEFORE.test(before)
+    (!WHOLE_COMPANY_AFTER.test(after) &&
+      (REGION_AFTER.test(after) || REGION_BEFORE.test(before)))
   )
     return "subset";
   return "total";
@@ -359,6 +377,7 @@ type RawObservation = {
   metric: MetricKind;
   negated: boolean;
   scope: CountScope;
+  otherSubject?: boolean;
   /** Total atual inequívoco: a movimentação ao lado não o torna parcial. */
   explicitTotal?: boolean;
   min: number;
@@ -369,7 +388,10 @@ type RawObservation = {
   end: number;
 };
 
-function findRawObservations(text: string): RawObservation[] {
+function findRawObservations(
+  text: string,
+  subject: SubjectMatcher | null,
+): RawObservation[] {
   const found: RawObservation[] = [];
   for (const metric of Object.keys(METRIC_NOUNS) as MetricKind[]) {
     const noun = METRIC_NOUNS[metric];
@@ -441,6 +463,12 @@ function findRawObservations(text: string): RawObservation[] {
   found.sort((a, b) => a.start - b.start);
   found.forEach((obs, index) => {
     const previous = found[index - 1];
+    obs.otherSubject =
+      subject?.isOtherSubject(text, obs.start, obs.end) ||
+      // "80 servidores físicos da Dell" são da empresa: só vale para pessoas.
+      (obs.metric === "employees" && subject?.isOtherOwner(text, obs.end)) ||
+      (previous?.otherSubject &&
+        LIST_LINK.test(text.slice(previous.end, obs.start)));
     if (obs.scope === "total" && isExplicitCurrentTotal(text, found, index)) {
       obs.explicitTotal = true;
       return;
@@ -462,7 +490,9 @@ function findRawObservations(text: string): RawObservation[] {
 
 export function extractMetricObservations(
   evidence: EvidenceRecord[],
+  company?: CompanyIdentity,
 ): MetricObservation[] {
+  const matcher = createSubjectMatcher(company);
   const observations: MetricObservation[] = [];
   const seen = new Map<string, number>();
   for (const item of evidence) {
@@ -471,7 +501,9 @@ export function extractMetricObservations(
     const context = `${item.claim} ${item.excerpt ?? ""}`;
     const notDecisive = isDecisiveEvidence(item);
     const wrongEntity = WRONG_ENTITY_CONTEXT.test(context);
-    const raw = findRawObservations(item.claim);
+    // No site oficial, outro nome costuma ser marca da própria empresa.
+    const subject = matcher?.isOfficialSource(item.sourceUrl) ? null : matcher;
+    const raw = findRawObservations(item.claim, subject);
     for (const obs of raw) {
       // Várias contagens da mesma métrica na mesma fonte podem ser parciais
       // ("49 físicos e 30 virtuais"): nenhuma delas reprova sozinha.
@@ -500,7 +532,7 @@ export function extractMetricObservations(
         max: partial ? Infinity : obs.max,
         approximate: obs.approximate,
       };
-      const key = `${item.sourceUrl}|${obs.metric}|${bounds.min}|${bounds.max}|${bounds.approximate}`;
+      const key = `${item.sourceUrl}|${obs.metric}|${bounds.min}|${bounds.max}|${bounds.approximate}|${Boolean(obs.otherSubject)}`;
       let ignoredReason: string | undefined;
       if (notDecisive) ignoredReason = notDecisive;
       else if (obs.negated)
@@ -518,6 +550,10 @@ export function extractMetricObservations(
           "Trecho cita CVE, contexto global, clientes ou grupo controlador; métrica pode não ser da empresa.";
       else if (bounds.approximate)
         ignoredReason = "Valor aproximado ou estimado não comprova o limite.";
+      const otherSubject = !ignoredReason && Boolean(obs.otherSubject);
+      if (otherSubject)
+        ignoredReason =
+          "O trecho atribui o número a outro nome; confirmar se é a empresa.";
       const observation: MetricObservation = {
         metric: obs.metric,
         min: bounds.min,
@@ -529,6 +565,7 @@ export function extractMetricObservations(
         date: item.publishedAt ?? item.collectedAt,
         decisive: !ignoredReason,
         ignoredReason,
+        ...(otherSubject ? { otherSubject } : {}),
       };
       const previous = seen.get(key);
       if (previous === undefined) {
@@ -563,7 +600,11 @@ function evaluateThreshold(
         : "UNKNOWN",
   );
   const pass = verdicts.includes("PASS");
-  const fail = verdicts.includes("FAIL");
+  const fail =
+    verdicts.includes("FAIL") ||
+    // Pode ser marca da própria empresa: impede confirmar, mas não reprova.
+    (pass &&
+      all.some((o) => o.otherSubject && o.max !== null && o.max < minimum));
   if (pass && fail) return { verdict: "CONFLICT", used: decisive };
   if (pass) return { verdict: "PASS", used: decisive };
   if (fail) return { verdict: "FAIL", used: decisive };
@@ -640,22 +681,24 @@ const THIRD_PARTY_SURFACE = new RegExp(
  * concorrente: "o parceiro vende no marketplace da empresa" comprova a dela.
  */
 const THIRD_PARTY_CLAUSE = new RegExp(
-  `${thirdPartySubject(`(?:${DETERMINER}${RIVAL}${PROPER_NAME}|${BARE_RIVALS})`)}\\s+(?:t[eê]m|possu(?:i|em)|mant[ée]m|mantêm|operam?|oferecem?|publicam?|publicou|publicaram|exp[õo]em?|lan[çc]ou|lan[çc]aram|vendem?|has|have|operates?|offers?|launched|publish(?:es)?)(?!\\p{L})(?![^.;\\n]*(?:\\s(?:da|na)\\s+(?:empresa|companhia)|company['’]s))(?:(?!,?\\s+(?:e|mas|por[ée]m|j[áa]|enquanto|and|but|while)\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu})|,?\\s+(?:but|while|and)\\s+\\p{Lu}|,\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}))[^.;\\n])*`,
+  `${thirdPartySubject(`(?:${DETERMINER}${RIVAL}(?:${PROPER_NAME}|${EXAMPLES})|${BARE_RIVALS})`)}\\s+(?:t[eê]m|possu(?:i|em)|mant[ée]m|mantêm|operam?|oferecem?|publicam?|publicou|publicaram|exp[õo]em?|lan[çc]ou|lan[çc]aram|vendem?|has|have|operates?|offers?|launched|publish(?:es)?)(?!\\p{L})(?![^.;\\n]*(?:\\s(?:da|na)\\s+(?:empresa|companhia)|company['’]s))(?:(?!,?\\s+(?:e|mas|por[ée]m|j[áa]|enquanto|and|but|while)\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu})|,?\\s+(?:but|while|and)\\s+\\p{Lu}|,\\s+(?:[ao]|the)\\s+(?:empresa|companhia|company|\\p{Lu}))[^.;\\n])*`,
   "gu",
 );
 /**
  * Só em ambiente de teste: ainda não é superfície exposta em produção. "Em
  * testes de carga" e "em sandbox e em produção" falam de algo já no ar.
  */
-const TEST_ENVIRONMENT = String.raw`(?:em|n[oa]|in)\s+(?:(?:um\s+)?ambiente\s+de\s+|fase\s+de\s+|a\s+)?(?:sandbox|homologa[çc][ãa]o|testes?|staging)(?!\p{L})(?!\s+(?:de\s|A\/B))(?!(?:(?!\s(?:n[ãa]o|sem|not|no|without)\s)[^.;\n])*(?:produ[çc][ãa]o|production))`;
+const TEST_ENVIRONMENT = String.raw`(?:em|n[oa]|in)\s+(?:(?:um\s+)?ambiente\s+de\s+|fase\s+de\s+|a\s+)?(?:sandbox|homologa[çc][ãa]o|testes?|staging)(?!\p{L})(?!\s+(?:de\s|A\/B))(?!(?:(?!\s(?:n[ãa]o|sem|not|no|without)\s)[^.;\n])*(?:produ[çc][ãa]o|production)(?!\s+(?:(?:est[áa]\s+)?(?:previst|planejad|programad)|planned|expected|scheduled)))`;
 /**
  * "A API de pagamentos", "a API para clientes, bancos e parceiros". Com artigo
  * ou outra superfície depois do "e", começa outro assunto e o trecho para ali.
  */
 const COMPLEMENT_WORD = String.raw`(?!(?:e|que|cuj[oa]s?|onde|enquanto|mas|quando|est[áa]|est[ãa]o|and|but|which|while|where|whose|is|are)\s)\p{L}+`;
 const SURFACE_COMPLEMENT = String.raw`(?:\s+(?:de|d[ao]s?|para|for)(?:\s+${COMPLEMENT_WORD}){1,4}?(?:(?:\s*,\s*|\s+(?:e|and)\s+)(?!(?:[ao]s?|uma?|seus?|suas?|j[áa]|the|its)\s|${SURFACE_NOUN})${COMPLEMENT_WORD}(?:\s+${COMPLEMENT_WORD})?){0,3}?)?`;
+/** "API Pix", "portal Acme Pro": nome do produto colado à superfície. */
+const SURFACE_LABEL = String.raw`(?:(?:\s+(?!${SURFACE_NOUN}|(?:de|d[ao]s?|para|for)\s)${COMPLEMENT_WORD}){1,2}?)?`;
 const TEST_ONLY_SURFACE = new RegExp(
-  `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?${SURFACE_COMPLEMENT},?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|expost[oa]s?|publicad[oa]s?|available|exposed|published)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|seguem?|continuam?|permanecem?|is|are)\\s+(?:ainda\\s+|atualmente\\s+|still\\s+|currently\\s+)?|(?=(?:em|in)\\s+(?:ambiente\\s+de\\s+|fase\\s+de\\s+)?(?:sandbox|homologa|staging)))${TEST_ENVIRONMENT}`,
+  `${SURFACE_NOUN}(?:\\s+(?:p[úu]blicas?|pr[óo]pri[oa]s?))?${SURFACE_LABEL}${SURFACE_COMPLEMENT},?\\s+(?:(?:ainda|s[óo]|still)\\s+)?(?:(?:(?:est[áa]|est[ãa]o|segue|seguem|is|are)\\s+)?(?:ainda\\s+)?(?:(?:dispon[íi]vel|dispon[íi]veis|expost[oa]s?|publicad[oa]s?|available|exposed|published)\\s+)?(?:apenas|somente|s[óo]|only)\\s+(?:(?:est[áa]|est[ãa]o)\\s+)?(?:dispon[íi]vel\\s+|dispon[íi]veis\\s+|available\\s+)?|(?:est[áa]|est[ãa]o|seguem?|continuam?|permanecem?|is|are)\\s+(?:ainda\\s+|atualmente\\s+|still\\s+|currently\\s+)?|(?=(?:em|in)\\s+(?:ambiente\\s+de\\s+|fase\\s+de\\s+)?(?:sandbox|homologa|staging)))${TEST_ENVIRONMENT}`,
   "giu",
 );
 
@@ -664,23 +707,29 @@ const surfaceKind = (noun: string) =>
   noun.toLowerCase().replace("-", "").slice(0, 3);
 
 /** Parte da alegação que pode comprovar superfície atual. */
-function currentSurfaceText(claim: string): string {
+function currentSurfaceText(
+  claim: string,
+  subject: SubjectMatcher | null,
+): string {
   const [, ended, active] = OTHER_SURFACE_ACTIVE.exec(claim) ?? [];
   // "Encerrou a API e a API segue ativa" se contradiz: não comprova.
   if (ended && active && surfaceKind(ended) !== surfaceKind(active))
     return active;
   // Encerradas e planejadas saem primeiro: em "encerrou a API da rival e a API
   // própria", apagar antes o objeto do verbo faria a segunda parecer atual.
-  return claim
+  const own = claim
     .replace(SURFACE_NOT_CURRENT, " ")
     .replace(THIRD_PARTY_CLAUSE, " ")
     .replace(THIRD_PARTY_SURFACE, " ")
     .replace(TEST_ONLY_SURFACE, " ");
+  // Por último: cortar antes o sujeito deixaria "e o portal" da rival órfão.
+  return subject?.stripOtherSurfaces(own) ?? own;
 }
 
 function evaluateSurfaceProduct(
   product: "WAAP" | "API Security",
   evidence: EvidenceRecord[],
+  matcher: SubjectMatcher | null,
 ): Omit<ProductFitResult, "product"> {
   const textRegex = product === "WAAP" ? WEB_APP_TEXT : API_TEXT;
   const types =
@@ -712,7 +761,12 @@ function evaluateSurfaceProduct(
   const decisive = related.filter(
     (item) =>
       !isDecisiveEvidence(item) &&
-      textRegex.test(currentSurfaceText(item.claim)),
+      textRegex.test(
+        currentSurfaceText(
+          item.claim,
+          matcher?.isOfficialSource(item.sourceUrl) ? null : matcher,
+        ),
+      ),
   );
   const label =
     product === "WAAP" ? "aplicações web relevantes" : "APIs relevantes";
@@ -787,8 +841,11 @@ function applyIcpGate(
 export function evaluateProductFit(input: {
   evidence: EvidenceRecord[];
   icpScore?: number;
+  /** Sem identidade, nomes próprios no trecho não são conferidos. */
+  company?: CompanyIdentity;
 }): ProductFitReport {
-  const observations = extractMetricObservations(input.evidence);
+  const observations = extractMetricObservations(input.evidence, input.company);
+  const matcher = createSubjectMatcher(input.company);
 
   const servers = evaluateThreshold(
     observations,
@@ -840,11 +897,11 @@ export function evaluateProductFit(input: {
 
   const waap: ProductFitResult = {
     product: "WAAP",
-    ...evaluateSurfaceProduct("WAAP", input.evidence),
+    ...evaluateSurfaceProduct("WAAP", input.evidence, matcher),
   };
   const api: ProductFitResult = {
     product: "API Security",
-    ...evaluateSurfaceProduct("API Security", input.evidence),
+    ...evaluateSurfaceProduct("API Security", input.evidence, matcher),
   };
 
   return {

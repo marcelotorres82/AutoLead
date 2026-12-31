@@ -124,6 +124,7 @@ export function scoreCuratedAccount(
     productFit: evaluateProductFit({
       evidence,
       icpScore: eligibility.purchaseFit.score,
+      company: { names: [account.name], domain: companyDomain },
     }),
     evidence,
   };

@@ -40,5 +40,6 @@ Regras:
 - "mais de N" vale N+1; "pelo menos N" vale N; "até/no máximo/menos de N" só serve para reprovar; "cerca de/aproximadamente" nunca decide.
 - Fontes verificadas conflitantes (uma passa, outra reprova) ficam pendentes.
 - Trechos com CVE, vulnerabilidade ou contexto global ("no mundo", "expostos na internet") não são métrica da empresa.
+- Número ou superfície atribuído a um nome próprio que não bate com a empresa pesquisada (nome, nome fantasia, sigla ou domínio; `src/lib/evidence-subject.ts`) não confirma nem reprova. Um número baixo com outro nome ainda impede confirmar, porque pode ser marca própria. Não vale para trechos do site oficial da empresa nem quando ela só tem palavras genéricas no nome.
 - ICP abaixo de 50 (ou não calculado) impede `CONFIRMED`.
 - Cada métrica guarda URL, data (publicação ou coleta), trecho e alegação.
