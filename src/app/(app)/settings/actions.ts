@@ -3,12 +3,18 @@
 import { redirect } from "next/navigation";
 import { recordAuditLog } from "@/lib/audit-log";
 import { getSession } from "@/lib/auth";
+import { demoMode } from "@/lib/env";
 import { registerTelegramWebhook } from "@/lib/providers/telegram";
 
 export async function registerTelegramWebhookAction() {
   const session = await getSession();
   if (!session) {
     redirect("/login");
+  }
+  // A demonstração tem credenciais públicas: não pode apontar o webhook do
+  // bot real para outro ambiente.
+  if (demoMode || session.provider === "demo") {
+    redirect("/settings?telegram=error");
   }
   let result: "connected" | "error" = "connected";
   try {

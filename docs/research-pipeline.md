@@ -11,4 +11,11 @@ As buscas são limitadas a 8 por execução e processadas em lotes de quatro. Re
 - O cache de 24 horas é ignorado quando a última rodada igual (mesmo critério, ou sem critério) terminou sem nenhuma empresa nova, ou quando `forceRefresh` é pedido.
 - Empresas já cadastradas que aparecem nas fontes (pelo site, pelo LinkedIn ou por diretório) ou que a análise sugere entram em `duplicateCount` ("repetidos"), uma vez cada. Portais de notícias e de vagas não contam.
 
+## Atualizar empresa
+
+- A atualização refaz as buscas da empresa, recalcula nota e ICP e grava na ficha as citações novas, na mesma transação. Assim, empresas já cadastradas também recebem os dados do fit por produto (servidores, empregados, usuários).
+- Só entra citação que existe literalmente na fonte e está no site da empresa ou contém o nome dela (`src/lib/refresh-evidence.ts`). Resumo escrito pela IA e hipótese não são gravados.
+- Repetir a atualização não duplica evidência. As antigas continuam na ficha: números divergentes deixam o produto pendente.
+- Se a IA não devolve evidência da empresa, nota, ICP e qualificação anteriores são preservados e o motivo aparece nos erros da execução.
+
 O workflow mantém retry limitado para falhas transitórias. Erros secundários ficam no `ResearchRun`, que também registra provider, modelo, duração, contagens, tokens e custo quando fornecidos pelo adaptador.

@@ -1,7 +1,14 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { getDb } from "@/db";
-import { companies, opportunityScores, verticals } from "@/db/schema";
+import {
+  companies,
+  companyEvidence,
+  opportunityScores,
+  sources as sourceTable,
+  verticals,
+} from "@/db/schema";
 import { env } from "@/lib/env";
 import {
   buildEvidenceRecord,
@@ -21,6 +28,95 @@ import { fallbackAiProvider, hasAiProvider } from "@/lib/providers/ai-chain";
 import { sanitizeSearchResult } from "@/lib/external-content";
 import { normalizeDomain } from "@/lib/domain";
 import { recordRunSearches } from "@/lib/search-quota";
+import {
+  evidenceIdFor,
+  quotedEvidenceForCompany,
+  type QuotedEvidence,
+} from "@/lib/refresh-evidence";
+
+type RefreshSource = Parameters<typeof buildEvidenceRecord>[0]["result"];
+
+/** Citações ainda não gravadas na ficha, prontas para inserir. */
+async function newEvidenceRows(input: {
+  companyId: string;
+  companyDomain?: string;
+  quoted: QuotedEvidence[];
+  sourceByUrl: Map<string, RefreshSource>;
+}): Promise<Array<typeof companyEvidence.$inferInsert>> {
+  if (!input.quoted.length) return [];
+  const db = getDb();
+  const urls = [...new Set(input.quoted.map((item) => item.sourceUrl))];
+  // Fontes são únicas por URL e compartilhadas entre empresas: a gravação é
+  // idempotente e pode ficar fora da transação.
+  await db
+    .insert(sourceTable)
+    .values(
+      urls.map((url) => {
+        const source = input.sourceByUrl.get(url)!;
+        const publishedAt = new Date(source.publishedAt ?? "");
+        return {
+          title: source.title,
+          domain: normalizeDomain(url),
+          url,
+          publishedAt: Number.isFinite(publishedAt.getTime())
+            ? publishedAt
+            : null,
+          accessedAt: new Date(),
+          summary: source.content.slice(0, 1500),
+          rawMetadata: { provider: source.provider ?? "unknown" },
+        };
+      }),
+    )
+    .onConflictDoNothing({ target: sourceTable.url });
+  const [sourceRows, existing] = await Promise.all([
+    db
+      .select({ id: sourceTable.id, url: sourceTable.url })
+      .from(sourceTable)
+      .where(inArray(sourceTable.url, urls)),
+    db
+      .select({
+        sourceId: companyEvidence.sourceId,
+        content: companyEvidence.content,
+      })
+      .from(companyEvidence)
+      .where(eq(companyEvidence.companyId, input.companyId)),
+  ]);
+  const sourceIdByUrl = new Map(sourceRows.map((row) => [row.url, row.id]));
+  const known = new Set(
+    existing.map(
+      (row) => `${row.sourceId}\n${row.content.replace(/\s+/g, " ").trim()}`,
+    ),
+  );
+  return input.quoted.flatMap((item) => {
+    const sourceId = sourceIdByUrl.get(item.sourceUrl);
+    if (!sourceId || known.has(`${sourceId}\n${item.quote}`)) return [];
+    const record = buildEvidenceRecord({
+      claim: item.quote,
+      kind: item.kind,
+      result: input.sourceByUrl.get(item.sourceUrl)!,
+      companyDomain: input.companyDomain,
+    });
+    return [
+      {
+        id: evidenceIdFor(input.companyId, item.sourceUrl, item.quote),
+        companyId: input.companyId,
+        sourceId,
+        kind: item.kind,
+        content: item.quote,
+        evidenceType: record.type,
+        statementKind: record.statementKind,
+        excerpt: record.excerpt,
+        confidence: record.confidence,
+        sourceQuality: record.sourceQuality,
+        freshnessScore: record.freshnessScore,
+        verified: record.verified,
+        relevantSolutions: record.relevantSolutions,
+        collectedAt: new Date(record.collectedAt),
+      },
+    ];
+  });
+}
+
 /** Refresh all business evidence, not just the public site's framework fingerprints. */
 export async function refreshCompanyQualification(
   companyId: string,
@@ -78,10 +174,20 @@ export async function refreshCompanyQualification(
       normalizeDomain(candidate.domain) ===
       normalizeDomain(company.domain ?? ""),
   );
+  const sourceByUrl = new Map(sources.map((s) => [s.url, s]));
+  const usableEvidence = (match?.evidence ?? []).filter((item) =>
+    sourceByUrl.has(item.sourceUrl),
+  );
+  // Sem evidência nova não há o que reavaliar: gravar aqui zeraria a nota e o
+  // ICP de uma empresa que a IA apenas deixou de citar desta vez.
+  if (!usableEvidence.length)
+    throw new Error(
+      "A IA não devolveu evidências desta empresa; qualificação anterior preservada",
+    );
   const qualification = qualifyCompany({
     name: company.name,
     domain: company.domain ?? "",
-    claims: match?.evidence ?? [],
+    claims: usableEvidence,
     sources,
     policy,
   });
@@ -92,17 +198,14 @@ export async function refreshCompanyQualification(
         .where(eq(verticals.id, company.verticalId))
         .limit(1)
     : [];
-  const sourceByUrl = new Map(sources.map((s) => [s.url, s]));
-  const evidenceRecords = (match?.evidence ?? [])
-    .filter((item) => sourceByUrl.has(item.sourceUrl))
-    .map((item) =>
-      buildEvidenceRecord({
-        claim: item.quote ?? item.content,
-        kind: item.kind,
-        result: sourceByUrl.get(item.sourceUrl)!,
-        companyDomain: company.domain ?? undefined,
-      }),
-    );
+  const evidenceRecords = usableEvidence.map((item) =>
+    buildEvidenceRecord({
+      claim: item.quote ?? item.content,
+      kind: item.kind,
+      result: sourceByUrl.get(item.sourceUrl)!,
+      companyDomain: company.domain ?? undefined,
+    }),
+  );
   const evidenceScores = calculateEvidenceFirstScores(evidenceRecords, []);
   const recommendedSolution = recommendedSolutionFromScores(evidenceScores);
   const gate = passesEvidenceGate(
@@ -115,7 +218,18 @@ export async function refreshCompanyQualification(
     recommendedSolution,
     evidence: evidenceRecords,
   });
-  await db
+  const evidenceRows = await newEvidenceRows({
+    companyId,
+    companyDomain: company.domain ?? undefined,
+    quoted: quotedEvidenceForCompany(usableEvidence, sources, {
+      names: [company.name, company.tradeName],
+      domain: company.domain ?? "",
+    }),
+    sourceByUrl,
+  });
+  // Nota e evidências entram juntas (transação no driver neon-http): a ficha
+  // nunca mostra uma nota sem as provas que a sustentam.
+  const companyUpdate = db
     .update(companies)
     .set({
       analysisMetadata: { ...metadata, qualification },
@@ -127,7 +241,7 @@ export async function refreshCompanyQualification(
       updatedAt: new Date(),
     })
     .where(eq(companies.id, companyId));
-  await db
+  const scoreUpsert = db
     .insert(opportunityScores)
     .values({
       companyId,
@@ -168,5 +282,9 @@ export async function refreshCompanyQualification(
         updatedAt: new Date(),
       },
     });
-  return { qualification, purchaseFit };
+  const evidenceInserts: BatchItem<"pg">[] = evidenceRows.length
+    ? [db.insert(companyEvidence).values(evidenceRows).onConflictDoNothing()]
+    : [];
+  await db.batch([companyUpdate, scoreUpsert, ...evidenceInserts]);
+  return { qualification, purchaseFit, newEvidence: evidenceRows.length };
 }
