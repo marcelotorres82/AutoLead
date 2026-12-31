@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { getDb } from "@/db";
 import {
@@ -126,6 +126,15 @@ async function evidenceRowsFor(
   });
 }
 
+const MAX_WRITE_ATTEMPTS = 5;
+
+/** A guarda da transação divide por zero quando a ficha mudou. */
+function evidenceChanged(error: unknown): boolean {
+  for (let current = error; current instanceof Error; current = current.cause)
+    if (/division by zero/i.test(current.message)) return true;
+  return false;
+}
+
 /** Refresh all business evidence, not just the public site's framework fingerprints. */
 export async function refreshCompanyQualification(
   companyId: string,
@@ -195,16 +204,13 @@ export async function refreshCompanyQualification(
     throw new Error(
       "A IA não devolveu citação comprovada desta empresa; qualificação anterior preservada",
     );
-  const qualification = carryCurrentCriteria(
-    metadata.qualification,
-    qualifyCompany({
-      name: company.name,
-      domain: company.domain ?? "",
-      claims: quoted,
-      sources,
-      policy,
-    }),
-  );
+  const evaluated = qualifyCompany({
+    name: company.name,
+    domain: company.domain ?? "",
+    claims: quoted,
+    sources,
+    policy,
+  });
   const [verticalRow] = company.verticalId
     ? await db
         .select({ name: verticals.name })
@@ -212,95 +218,91 @@ export async function refreshCompanyQualification(
         .where(eq(verticals.id, company.verticalId))
         .limit(1)
     : [];
-  const [stored, signalRows] = await Promise.all([
-    storedEvidence(companyId),
-    db
-      .select()
-      .from(technicalSignals)
-      .where(eq(technicalSignals.companyId, companyId)),
-  ]);
-  const fresh = quoted
-    .filter(
-      (item) =>
-        !stored.some(
-          (known) =>
-            known.sourceUrl === item.sourceUrl &&
-            repeatsQuote(item.quote, known.claim),
-        ),
-    )
-    .map((item) => ({
-      item,
-      record: buildEvidenceRecord({
-        claim: item.quote,
-        kind: item.kind,
-        result: sourceByUrl.get(item.sourceUrl)!,
-        companyDomain: company.domain ?? undefined,
-      }),
+  // Outra atualização da mesma empresa pode gravar evidência entre a leitura e
+  // a escrita. A transação então falha e tudo é recalculado com a ficha atual.
+  const reevaluate = async () => {
+    const [current] = await db
+      .select({ analysisMetadata: companies.analysisMetadata })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .limit(1);
+    const currentMetadata = (current?.analysisMetadata ??
+      {}) as typeof metadata;
+    const qualification = carryCurrentCriteria(
+      currentMetadata.qualification,
+      evaluated,
+    );
+    const [stored, signalRows] = await Promise.all([
+      storedEvidence(companyId),
+      db
+        .select()
+        .from(technicalSignals)
+        .where(eq(technicalSignals.companyId, companyId)),
+    ]);
+    const fresh = quoted
+      .filter(
+        (item) =>
+          !stored.some(
+            (known) =>
+              known.sourceUrl === item.sourceUrl &&
+              repeatsQuote(item.quote, known.claim),
+          ),
+      )
+      .map((item) => ({
+        item,
+        record: buildEvidenceRecord({
+          claim: item.quote,
+          kind: item.kind,
+          result: sourceByUrl.get(item.sourceUrl)!,
+          companyDomain: company.domain ?? undefined,
+        }),
+      }));
+    // Nota e ICP saem de tudo o que está na ficha, não só do que a IA citou hoje.
+    const evidenceRecords = [...stored, ...fresh.map(({ record }) => record)];
+    const signals = signalRows.map((signal) => ({
+      type: signal.type,
+      value: signal.value,
+      sourceUrl: signal.sourceUrl,
+      detectionMethod:
+        signal.detectionMethod as TechnicalSignal["detectionMethod"],
+      confidence: signal.confidence,
+      detectedAt: signal.detectedAt.toISOString(),
     }));
-  // Nota e ICP saem de tudo o que está na ficha, não só do que a IA citou hoje.
-  const evidenceRecords = [...stored, ...fresh.map(({ record }) => record)];
-  const signals = signalRows.map((signal) => ({
-    type: signal.type,
-    value: signal.value,
-    sourceUrl: signal.sourceUrl,
-    detectionMethod:
-      signal.detectionMethod as TechnicalSignal["detectionMethod"],
-    confidence: signal.confidence,
-    detectedAt: signal.detectedAt.toISOString(),
-  }));
-  const evidenceScores = calculateEvidenceFirstScores(evidenceRecords, signals);
-  const recommendedSolution = recommendedSolutionFromScores(evidenceScores);
-  const gate = passesEvidenceGate(
-    evidenceScores,
-    evidenceRecords,
-    recommendedSolution,
-  );
-  const purchaseFit = calculatePurchaseFitScore({
-    vertical: verticalRow?.name,
-    recommendedSolution,
-    evidence: evidenceRecords,
-    technicalSignals: signals,
-  });
-  const evidenceRows = await evidenceRowsFor(companyId, fresh, sourceByUrl);
-  // Nota e evidências entram juntas (transação no driver neon-http): a ficha
-  // nunca mostra uma nota sem as provas que a sustentam.
-  const companyUpdate = db
-    .update(companies)
-    .set({
-      analysisMetadata: { ...metadata, qualification },
-      score: qualification.score,
-      qualificationStatus:
-        qualification.qualified && gate.passed && purchaseFit.eligible
-          ? "READY"
-          : "NEEDS_RESEARCH",
-      updatedAt: new Date(),
-    })
-    .where(eq(companies.id, companyId));
-  const scoreUpsert = db
-    .insert(opportunityScores)
-    .values({
-      companyId,
-      digitalExposureScore: evidenceScores.digitalExposureScore,
-      waapScore: evidenceScores.waapScore,
-      apiSecurityScore: evidenceScores.apiSecurityScore,
-      guardicoreScore: evidenceScores.guardicoreScore,
-      confidenceScore: evidenceScores.confidenceScore,
-      opportunityScore: evidenceScores.opportunityScore,
-      evidenceCount: evidenceScores.evidenceCount,
-      independentSourceCount: evidenceScores.independentSourceCount,
-      algorithmVersion: evidenceScores.algorithmVersion,
-      purchaseFitScore: purchaseFit.score,
-      purchaseFitVersion: purchaseFit.version,
-      hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
-      purchaseFitBreakdown: purchaseFit,
-      breakdown: {
-        gate: gate.reasons,
-        purchaseFitReasons: purchaseFit.reasons,
-      },
-    })
-    .onConflictDoUpdate({
-      target: opportunityScores.companyId,
-      set: {
+    const evidenceScores = calculateEvidenceFirstScores(
+      evidenceRecords,
+      signals,
+    );
+    const recommendedSolution = recommendedSolutionFromScores(evidenceScores);
+    const gate = passesEvidenceGate(
+      evidenceScores,
+      evidenceRecords,
+      recommendedSolution,
+    );
+    const purchaseFit = calculatePurchaseFitScore({
+      vertical: verticalRow?.name,
+      recommendedSolution,
+      evidence: evidenceRecords,
+      technicalSignals: signals,
+    });
+    const evidenceRows = await evidenceRowsFor(companyId, fresh, sourceByUrl);
+    // Nota e evidências entram juntas (transação no driver neon-http): a ficha
+    // nunca mostra uma nota sem as provas que a sustentam.
+    const companyUpdate = db
+      .update(companies)
+      .set({
+        analysisMetadata: { ...currentMetadata, qualification },
+        score: qualification.score,
+        qualificationStatus:
+          qualification.qualified && gate.passed && purchaseFit.eligible
+            ? "READY"
+            : "NEEDS_RESEARCH",
+        updatedAt: new Date(),
+      })
+      .where(eq(companies.id, companyId));
+    const scoreUpsert = db
+      .insert(opportunityScores)
+      .values({
+        companyId,
         digitalExposureScore: evidenceScores.digitalExposureScore,
         waapScore: evidenceScores.waapScore,
         apiSecurityScore: evidenceScores.apiSecurityScore,
@@ -309,6 +311,7 @@ export async function refreshCompanyQualification(
         opportunityScore: evidenceScores.opportunityScore,
         evidenceCount: evidenceScores.evidenceCount,
         independentSourceCount: evidenceScores.independentSourceCount,
+        algorithmVersion: evidenceScores.algorithmVersion,
         purchaseFitScore: purchaseFit.score,
         purchaseFitVersion: purchaseFit.version,
         hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
@@ -317,12 +320,49 @@ export async function refreshCompanyQualification(
           gate: gate.reasons,
           purchaseFitReasons: purchaseFit.reasons,
         },
-        updatedAt: new Date(),
-      },
-    });
-  const evidenceInserts: BatchItem<"pg">[] = evidenceRows.length
-    ? [db.insert(companyEvidence).values(evidenceRows).onConflictDoNothing()]
-    : [];
-  await db.batch([companyUpdate, scoreUpsert, ...evidenceInserts]);
-  return { qualification, purchaseFit, newEvidence: evidenceRows.length };
+      })
+      .onConflictDoUpdate({
+        target: opportunityScores.companyId,
+        set: {
+          digitalExposureScore: evidenceScores.digitalExposureScore,
+          waapScore: evidenceScores.waapScore,
+          apiSecurityScore: evidenceScores.apiSecurityScore,
+          guardicoreScore: evidenceScores.guardicoreScore,
+          confidenceScore: evidenceScores.confidenceScore,
+          opportunityScore: evidenceScores.opportunityScore,
+          evidenceCount: evidenceScores.evidenceCount,
+          independentSourceCount: evidenceScores.independentSourceCount,
+          purchaseFitScore: purchaseFit.score,
+          purchaseFitVersion: purchaseFit.version,
+          hasFinancialEvidence: purchaseFit.hasFinancialEvidence,
+          purchaseFitBreakdown: purchaseFit,
+          breakdown: {
+            gate: gate.reasons,
+            purchaseFitReasons: purchaseFit.reasons,
+          },
+          updatedAt: new Date(),
+        },
+      });
+    const evidenceInserts: BatchItem<"pg">[] = evidenceRows.length
+      ? [db.insert(companyEvidence).values(evidenceRows).onConflictDoNothing()]
+      : [];
+    // Vem depois do update de `companies`, que trava a linha: aqui a contagem já
+    // enxerga o que uma atualização concorrente confirmou.
+    const guard = db
+      .select({
+        ok: sql`1 / (case when count(*) = ${stored.length} then 1 else 0 end)`,
+      })
+      .from(companyEvidence)
+      .where(eq(companyEvidence.companyId, companyId));
+    await db.batch([companyUpdate, guard, scoreUpsert, ...evidenceInserts]);
+    return { qualification, purchaseFit, newEvidence: evidenceRows.length };
+  };
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await reevaluate();
+    } catch (error) {
+      if (!evidenceChanged(error) || attempt === MAX_WRITE_ATTEMPTS)
+        throw error;
+    }
+  }
 }

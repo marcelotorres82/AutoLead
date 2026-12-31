@@ -60,7 +60,14 @@ const companyRow = () =>
 const proxy = drizzle(
   async (sql, params) => {
     direct.push({ sql, params });
-    if (/from "companies"/.test(sql)) return { rows: [companyRow()] };
+    if (/from "companies"/.test(sql))
+      return {
+        rows: [
+          /^select "analysis_metadata" from/.test(sql)
+            ? [analysisMetadata]
+            : companyRow(),
+        ],
+      };
     if (/from "company_evidence"/.test(sql)) return { rows: stored };
     if (/from "sources"/.test(sql)) return { rows: [[sourceId, url]] };
     return { rows: [] };
@@ -69,11 +76,15 @@ const proxy = drizzle(
 );
 const db = Object.assign(proxy, {
   batch: async (items: Array<{ toSQL(): Query }>) => {
+    const hook = beforeCommit;
+    beforeCommit = undefined;
+    hook?.();
     batches.push(items.map((item) => item.toSQL()));
     return items.map(() => []);
   },
 });
 const analyzeBatch = vi.fn();
+let beforeCommit: (() => void) | undefined;
 
 vi.mock("@/db", () => ({ getDb: () => db }));
 vi.mock("@/lib/env", () => ({ env: {} }));
@@ -108,6 +119,8 @@ const fact = (over = {}) => ({
 describe("refreshCompanyQualification", () => {
   beforeEach(() => {
     direct.length = 0;
+    analyzeBatch.mockReset();
+    beforeCommit = undefined;
     batches.length = 0;
     stored = [];
     analysisMetadata = {};
@@ -120,14 +133,15 @@ describe("refreshCompanyQualification", () => {
     expect(batches).toHaveLength(1);
     expect(tables(batches[0])).toEqual([
       "companies",
+      undefined, // guarda contra atualização concorrente
       "opportunity_scores",
       "company_evidence",
     ]);
-    const params = batches[0][2].params;
+    const params = batches[0][3].params;
     expect(params).toEqual(
       expect.arrayContaining([companyId, sourceId, quote, true]),
     );
-    expect(batches[0][2].sql).toContain("on conflict do nothing");
+    expect(batches[0][3].sql).toContain("on conflict do nothing");
   });
 
   it("não regrava citação que já está na ficha", async () => {
@@ -135,7 +149,37 @@ describe("refreshCompanyQualification", () => {
     answer([fact()]);
     const result = await refreshCompanyQualification(companyId, "run");
     expect(result.newEvidence).toBe(0);
-    expect(tables(batches[0])).toEqual(["companies", "opportunity_scores"]);
+    expect(tables(batches[0])).not.toContain("company_evidence");
+  });
+
+  it("recalcula com a ficha atual quando outra atualização grava no meio", async () => {
+    answer([fact()]);
+    beforeCommit = () => {
+      stored = [
+        storedRow(
+          "A Loja Teste registrou receita líquida de R$ 2,5 bilhões em 2026.",
+          "https://loja-teste.example/ri",
+        ),
+      ];
+      throw new Error("Failed query", {
+        cause: new Error("division by zero"),
+      });
+    };
+    const result = await refreshCompanyQualification(companyId, "run");
+    expect(result.purchaseFit.hasFinancialEvidence).toBe(true);
+    expect(batches).toHaveLength(1);
+    expect(analyzeBatch).toHaveBeenCalledOnce();
+  });
+
+  it("não repete a gravação em outro erro do banco", async () => {
+    answer([fact()]);
+    beforeCommit = () => {
+      throw new Error("connection reset");
+    };
+    await expect(refreshCompanyQualification(companyId, "run")).rejects.toThrow(
+      "connection reset",
+    );
+    expect(batches).toHaveLength(0);
   });
 
   it("mantém a evidência financeira já gravada no cálculo do ICP", async () => {
