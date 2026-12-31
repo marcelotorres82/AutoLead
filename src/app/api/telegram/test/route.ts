@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { recordAuditLog } from "@/lib/audit-log";
 import { getSession } from "@/lib/auth";
-import { env } from "@/lib/env";
+import { demoMode, env } from "@/lib/env";
 import { requestOriginValid } from "@/lib/security";
 import { sendDeduplicatedTelegramAlert } from "@/lib/telegram";
 
@@ -14,6 +14,12 @@ export async function POST(request: Request) {
   const session = await getSession();
   if (!session) {
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+  }
+  if (demoMode || session.provider === "demo") {
+    return NextResponse.json(
+      { error: "Telegram desabilitado no modo demonstração" },
+      { status: 403 },
+    );
   }
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
     return NextResponse.json(

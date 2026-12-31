@@ -14,6 +14,8 @@ export default async function SettingsPage({
   searchParams: Promise<{ telegram?: string }>;
 }) {
   const status = integrationStatus();
+  // Sem banco a aplicação está em demonstração e não aciona o bot real.
+  const telegramEnabled = status.telegram && status.database;
   const telegramResult = (await searchParams).telegram;
   return (
     <>
@@ -106,7 +108,7 @@ export default async function SettingsPage({
               Chaves e segredos nunca são renderizados ou enviados ao cliente.
             </p>
             <form action={registerTelegramWebhookAction} className="pt-2">
-              <Button type="submit" disabled={!status.telegram}>
+              <Button type="submit" disabled={!telegramEnabled}>
                 Conectar webhook do Telegram
               </Button>
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
@@ -120,7 +122,7 @@ export default async function SettingsPage({
 
       <SettingsControls
         databaseConfigured={status.database}
-        telegramConfigured={status.telegram}
+        telegramConfigured={telegramEnabled}
       />
     </>
   );
