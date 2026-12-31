@@ -37,7 +37,7 @@ copy .env.example .env.local
 npm run dev
 ```
 
-Abra `http://localhost:3000`. Em desenvolvimento sem autenticação configurada, use `demo@prospectradar.local` / `demo1234`. Essas credenciais demo são recusadas em produção.
+Abra `http://localhost:3000`. Em desenvolvimento, use `demo@prospectradar.local` / `demo1234`. Essas credenciais demo são recusadas em produção e em qualquer build (`next build`) com banco configurado; nesses ambientes `AUTH_SECRET` é obrigatória, inclusive em Preview. O `npm run dev` sempre as aceita: não o exponha em rede com um banco real.
 
 ## Variáveis de ambiente
 
@@ -164,7 +164,7 @@ npm run build
 1. Envie o repositório a um provedor Git e importe-o na Vercel.
 2. Instale Neon e Blob pelo Marketplace e configure Preview para usar um banco Neon isolado de staging.
 3. Execute `npm run db:migrate` e `npm run db:seed` explicitamente contra esse banco de staging.
-4. Faça deploy de Preview e valide login, exportação, pesquisa e backup.
+4. Configure `AUTH_SECRET` também em Preview, faça o deploy e valide login, exportação, pesquisa e backup.
 5. Após aprovação, aplique as migrations no banco de produção em janela controlada e promova o artefato validado. O build da Vercel não executa migrations automaticamente.
 
 CLI opcional:

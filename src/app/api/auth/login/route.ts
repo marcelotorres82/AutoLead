@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit-log";
-import { createSession, sessionCookie, verifyCredentials } from "@/lib/auth";
+import {
+  authSecretAvailable,
+  createSession,
+  sessionCookie,
+  verifyCredentials,
+} from "@/lib/auth";
 import { checkRateLimit, getClientIp, resetRateLimit } from "@/lib/rate-limit";
 import { requestOriginValid } from "@/lib/security";
 
@@ -13,6 +18,11 @@ const inputSchema = z.object({
 export async function POST(request: Request) {
   if (!requestOriginValid(request))
     return NextResponse.json({ error: "Origem inválida" }, { status: 403 });
+  if (!authSecretAvailable())
+    return NextResponse.json(
+      { error: "Login indisponível: configure AUTH_SECRET neste ambiente." },
+      { status: 503 },
+    );
   const ip = getClientIp(request);
   const rate = checkRateLimit(`login:${ip}`);
   if (!rate.allowed)
