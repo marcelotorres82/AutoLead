@@ -16,6 +16,12 @@ export type SubjectMatcher = {
   stripOtherSurfaces(text: string): string;
   /** A página é do site oficial da empresa? */
   isOfficialSource(sourceUrl: string): boolean;
+  /**
+   * Texto depois do nome da empresa, quando a frase começa por ele. `null` se
+   * começa por outra coisa, inclusive nome genérico ("A Companhia"), filial ou
+   * nome com algo a mais ("Acme Argentina").
+   */
+  afterOwnName(sentence: string): string | null;
 };
 
 /** Palavras que, em maiúscula, não identificam uma empresa. */
@@ -79,6 +85,11 @@ const SUBJECT_AFTER = new RegExp(
   "u",
 );
 const OWNER_AFTER = new RegExp(`^\\s+(?:d[ao]|of)\\s+${NAME}`, "u");
+
+/** Parte da empresa: "A unidade Acme Campinas". */
+const UNIT =
+  /(?<!\p{L})(?:unidade|filial|f[áa]brica|planta|subsidi[áa]ria|divis[ãa]o|controlada|subsidiary|unit|branch|plant)(?!\p{L})/iu;
+const LEADING_NAME = new RegExp(`^\\s*${DET}?${NAME}`, "u");
 
 const SURFACE_VERB = String.raw`(?:tem|possui|mant[ée]m|opera|oferece|publica|publicou|exp[õo]e|lan[çc]ou|vende|disponibiliza|has|operates|offers|launched|publishes|exposes)`;
 const SURFACE_CLAUSE = new RegExp(
@@ -195,6 +206,19 @@ export function createSubjectMatcher(
       if (!domain) return false;
       const host = normalizeDomain(sourceUrl);
       return host === domain || host.endsWith(`.${domain}`);
+    },
+    afterOwnName(sentence) {
+      const match = LEADING_NAME.exec(sentence);
+      const name = match?.[1];
+      if (!match || !name) return null;
+      const tokens = tokensOf(name);
+      const exact = known.some(
+        (own) =>
+          own.tokens[0] === tokens[0] &&
+          tokens.every((token) => own.tokens.includes(token)),
+      );
+      if (!tokens.length || !exact || UNIT.test(match[0])) return null;
+      return sentence.slice(match[0].length);
     },
   };
 }
