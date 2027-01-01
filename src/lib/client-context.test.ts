@@ -172,6 +172,40 @@ describe("dado que pode ser do cliente continua pendente (#4)", () => {
     },
   );
 
+  // Achados do Sourcery no PR #33.
+  it.each([
+    [
+      "Guardicore",
+      "A Acme tem 80 servidores físicos. Os servidores são de clientes.",
+    ],
+    [
+      "Guardicore",
+      "A Acme tem 80 servidores físicos. Eles pertencem a clientes. Fretes para clientes.",
+    ],
+    ["WAAP", "A Acme lançou um portal para clientes. O portal foi desativado."],
+    [
+      "WAAP",
+      "A Acme lançou um portal para clientes. Ele foi descontinuado em 2025.",
+    ],
+    [
+      "API Security",
+      "A Acme tem API para clientes. A API ainda está em homologação.",
+    ],
+  ] as const)("%s: outra frase da alegação desmente: %s", (product, claim) => {
+    expect(status(product, [fact(claim)])).toBe("PENDING_QUALIFICATION");
+  });
+
+  it.each([
+    "Casos de uso e fretes para clientes.",
+    "Use cases for customers.",
+    "Fretes para clientes. A equipe de TI fica em Campinas.",
+    "Fretes para clientes. Mantém data center próprio.",
+    "Fretes para clientes. Entregou 80 pedidos em maio.",
+  ])("menção sem relação não bloqueia: %s", (excerpt) => {
+    const claim = "A Acme possui 80 servidores físicos.";
+    expect(status("Guardicore", [fact(claim, { excerpt })])).toBe("CONFIRMED");
+  });
+
   it("no site oficial, o caso de outra empresa não confirma", () => {
     const claim =
       "Soluções para clientes: veja mais. A Beta tem 5.000 funcionários.";
