@@ -1,3 +1,8 @@
+import {
+  isOwnCountDespiteClients,
+  mentionsClients,
+  ownSurfaceDespiteClients,
+} from "@/lib/client-context";
 import type { EvidenceRecord } from "@/lib/evidence-intelligence";
 import {
   createSubjectMatcher,
@@ -328,7 +333,7 @@ const METRIC_NOUNS: Record<MetricKind, string> = {
 
 /** Trechos que falam de terceiros (CVE, incidentes globais), não da empresa. */
 const WRONG_ENTITY_CONTEXT =
-  /\bcve-\d{4}-\d+|vulnerabilidade|vulnerability|no\s+mundo|worldwide|globalmente|globally|em\s+todo\s+o\s+mundo|expostos?\s+na\s+internet|exposed\s+on\s+the\s+internet|(?:para|de)\s+(?:seus\s+|os\s+)?clientes|for\s+(?:its\s+|their\s+)?(?:clients|customers)|grupo\s+controlador|controladora|holding|parent\s+company|empresa[- ]m[ãa]e/i;
+  /\bcve-\d{4}-\d+|vulnerabilidade|vulnerability|no\s+mundo|worldwide|globalmente|globally|em\s+todo\s+o\s+mundo|expostos?\s+na\s+internet|exposed\s+on\s+the\s+internet|grupo\s+controlador|controladora|holding|parent\s+company|empresa[- ]m[ãa]e/i;
 
 function parseNumber(raw: string, multiplier?: string): number | null {
   let value: number;
@@ -501,6 +506,7 @@ export function extractMetricObservations(
     const context = `${item.claim} ${item.excerpt ?? ""}`;
     const notDecisive = isDecisiveEvidence(item);
     const wrongEntity = WRONG_ENTITY_CONTEXT.test(context);
+    const citesClients = mentionsClients(context);
     // No site oficial, outro nome costuma ser marca da própria empresa.
     const subject = matcher?.isOfficialSource(item.sourceUrl) ? null : matcher;
     const raw = findRawObservations(item.claim, subject);
@@ -545,7 +551,17 @@ export function extractMetricObservations(
           "Número de outra empresa (concorrente, parceiro ou fornecedor).";
       else if (obs.scope === "planned")
         ignoredReason = "Número planejado ou projetado; ainda não é fato.";
-      else if (wrongEntity)
+      else if (
+        wrongEntity ||
+        (citesClients &&
+          !isOwnCountDespiteClients(
+            item,
+            obs.metric,
+            obs.start,
+            obs.end,
+            matcher,
+          ))
+      )
         ignoredReason =
           "Trecho cita CVE, contexto global, clientes ou grupo controlador; métrica pode não ser da empresa.";
       else if (bounds.approximate)
@@ -738,6 +754,11 @@ function evaluateSurfaceProduct(
       : new Set(["api", "integration"]);
   const context = (item: EvidenceRecord) =>
     `${item.claim} ${item.excerpt ?? ""}`;
+  /** Parte da alegação que fala da empresa; vazia se pode ser de clientes. */
+  const ownClaim = (item: EvidenceRecord) =>
+    mentionsClients(context(item))
+      ? ownSurfaceDespiteClients(item, matcher)
+      : item.claim;
   // Negações verificadas sobre esta superfície contam como evidência contrária.
   const negatives = evidence.filter(
     (item) =>
@@ -747,7 +768,7 @@ function evaluateSurfaceProduct(
   );
   const related = evidence.filter((item) => {
     const text = context(item);
-    if (WRONG_ENTITY_CONTEXT.test(text)) return false;
+    if (WRONG_ENTITY_CONTEXT.test(text) || !ownClaim(item)) return false;
     if (SURFACE_NEGATION.test(text) || MEDIA_MENTION.test(text)) return false;
     return (
       item.relevantSolutions.includes(product) ||
@@ -763,7 +784,7 @@ function evaluateSurfaceProduct(
       !isDecisiveEvidence(item) &&
       textRegex.test(
         currentSurfaceText(
-          item.claim,
+          ownClaim(item),
           matcher?.isOfficialSource(item.sourceUrl) ? null : matcher,
         ),
       ),
