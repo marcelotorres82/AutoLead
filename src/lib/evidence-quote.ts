@@ -5,10 +5,10 @@ import type { SearchResult } from "@/lib/providers/types";
 export const MIN_QUOTE_LENGTH = 30;
 const MAX_QUOTE_LENGTH = 1_200;
 
-const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
+export const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
 
 /** Domínios compartilhados por vários órgãos: só o próprio host é da empresa. */
-const SHARED_DOMAIN =
+export const SHARED_DOMAIN =
   /^(?:[a-z]{2}\.)?(?:gov|jus|leg|mp|mil|def|edu|com|org|net)\.br$/;
 
 function isOwnSource(sourceUrl: string, companyDomain: string) {
@@ -28,7 +28,7 @@ const withoutAccents = (value: string) =>
  * "não vale a pena": se o nome começa com maiúscula, o trecho também precisa.
  * Conter o nome não garante que o número seja dela; quem decide isso é o fit.
  */
-function mentionsCompany(text: string, names: string[]) {
+export function mentionsCompany(text: string, names: string[]) {
   const plain = withoutAccents(text);
   return names.some((name) => {
     const tokens = normalizeName(name)

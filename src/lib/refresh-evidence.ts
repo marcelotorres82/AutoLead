@@ -1,41 +1,14 @@
 import { createHash } from "node:crypto";
+import { normalizeDomain, type AnalyzedCompany } from "@/lib/domain";
 import {
-  normalizeDomain,
-  normalizeName,
-  type AnalyzedCompany,
-} from "@/lib/domain";
+  collapse,
+  mentionsCompany,
+  SHARED_DOMAIN,
+} from "@/lib/evidence-quote";
 import type { SearchResult } from "@/lib/providers/types";
 
 type EvidenceItem = AnalyzedCompany["evidence"][number];
 export type QuotedEvidence = EvidenceItem & { quote: string };
-
-/** Domínios de vários órgãos: o endereço sozinho não identifica o dono do dado. */
-const SHARED_DOMAIN =
-  /^(?:[a-z]{2}\.)?(?:gov|jus|leg|mp|mil|def|edu|com|org|net)\.br$/;
-
-const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
-const withoutAccents = (value: string) =>
-  value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-
-/**
- * Nome da empresa como palavra inteira. Se ele começa com maiúscula, o trecho
- * também precisa: "Vale" não casa com "não vale a pena".
- */
-function mentionsCompany(text: string, name: string) {
-  const tokens = normalizeName(name)
-    .replace(/ s a$/, "")
-    .split(" ")
-    .filter(Boolean);
-  if (tokens.join("").length < 2) return false;
-  const pattern = new RegExp(
-    `(?<![a-z0-9])${tokens.join("[^a-z0-9]+")}(?![a-z0-9])`,
-    "gi",
-  );
-  const capitalized = /^[A-Z]/.test(withoutAccents(name).trim());
-  return [...withoutAccents(text).matchAll(pattern)].some(
-    ([found]) => !capitalized || /^[A-Z]/.test(found),
-  );
-}
 
 const numbersIn = (value: string) => value.match(/\d+(?:[.,]\d+)*/g) ?? [];
 
@@ -77,11 +50,12 @@ export function quotedEvidenceForCompany(
     if (!source || !quote || item.kind === "hypothesis") continue;
     if (!collapse(source.content).includes(quote)) continue;
     const host = normalizeDomain(source.url);
+    // Mais estrito que na pesquisa: domínio de vários órgãos nunca basta.
     const own =
       !!domain &&
       !SHARED_DOMAIN.test(domain) &&
       (host === domain || host.endsWith(`.${domain}`));
-    if (!own && !names.some((name) => mentionsCompany(quote, name))) continue;
+    if (!own && !mentionsCompany(quote, names)) continue;
     if (
       !accepted.some(
         (other) =>
