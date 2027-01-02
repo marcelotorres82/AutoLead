@@ -3,9 +3,9 @@ import "server-only";
 import { start } from "workflow/api";
 import { getLeadResearchContexts } from "@/lib/lead-repository";
 import {
+  confirmRunStarted,
   createResearchRun,
   findActiveLeadResearchRun,
-  getResearchRun,
   markResearchRunFailed,
   updateResearchRunMetadata,
 } from "@/lib/research-run-repository";
@@ -24,6 +24,7 @@ export async function enqueueLeadResearch(companyId: string, date: string) {
     `${LEAD_RUN_PREFIX}${companyId}-${crypto.randomUUID()}`,
     `Decisores em ${context.companyName}`,
   );
+  let workflow: { runId: string };
   try {
     await updateResearchRunMetadata(created.run.id, {
       researchType: "leads",
@@ -32,17 +33,16 @@ export async function enqueueLeadResearch(companyId: string, date: string) {
       stage: "queued",
       progress: 5,
     });
-    const workflow = await start(leadResearchWorkflow, [
+    workflow = await start(leadResearchWorkflow, [
       created.run.id,
       companyId,
     ]);
-    await updateResearchRunMetadata(created.run.id, {
-      workflowRunId: workflow.runId,
-    });
-    return (await getResearchRun(created.run.id)) ?? created.run;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await markResearchRunFailed(created.run.id, message);
     throw error;
   }
+  return (
+    (await confirmRunStarted(created.run.id, workflow.runId)) ?? created.run
+  );
 }

@@ -3,9 +3,12 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { start } from "workflow/api";
 import { getDb } from "@/db";
-import { companies, researchRuns } from "@/db/schema";
+import { companies } from "@/db/schema";
 import { dateInSaoPaulo } from "@/lib/domain";
-import { markResearchRunFailed } from "@/lib/research-run-repository";
+import {
+  confirmRunStarted,
+  markResearchRunFailed,
+} from "@/lib/research-run-repository";
 import {
   COMPANY_REFRESH_RUN_PREFIX,
   insertRunWithinQuota,
@@ -49,19 +52,6 @@ export async function enqueueCompanyRefresh(companyId: string) {
     );
     throw error;
   });
-  await db
-    .update(researchRuns)
-    .set({
-      metadata: {
-        stage: "queued",
-        progress: 5,
-        researchType: "company-refresh",
-        companyId,
-        companyName: company.name,
-        workflowRunId: workflow.runId,
-      },
-      updatedAt: new Date(),
-    })
-    .where(eq(researchRuns.id, runId));
+  await confirmRunStarted(runId, workflow.runId);
   return { runId, workflowRunId: workflow.runId };
 }

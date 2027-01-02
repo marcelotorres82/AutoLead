@@ -2,10 +2,10 @@ import "server-only";
 
 import { start } from "workflow/api";
 import {
+  confirmRunStarted,
   createResearchRun,
   getResearchRun,
   markResearchRunStartFailed,
-  updateResearchRunMetadata,
 } from "@/lib/research-run-repository";
 import { researchWorkflow } from "@/workflows/research";
 
@@ -48,20 +48,5 @@ export async function enqueueResearch(
     // Já saiu da fila: o workflow foi aceito e está rodando, apesar do erro.
     return (await getResearchRun(runId)) ?? created.run;
   }
-  try {
-    await updateResearchRunMetadata(runId, { workflowRunId: workflow.runId });
-    return (await getResearchRun(runId)) ?? created.run;
-  } catch (error) {
-    // O workflow já está rodando: falhar aqui marcaria como falha, ou
-    // repetiria, uma pesquisa em andamento.
-    console.error(
-      JSON.stringify({
-        level: "error",
-        message: "research_workflow_id_not_saved",
-        runId,
-        error: error instanceof Error ? error.name : "unknown",
-      }),
-    );
-    return created.run;
-  }
+  return (await confirmRunStarted(runId, workflow.runId)) ?? created.run;
 }

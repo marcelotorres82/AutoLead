@@ -257,6 +257,27 @@ export async function updateResearchRunMetadata(
 }
 
 /**
+ * Grava o id do workflow já iniciado e relê a execução. Nunca lança: falhar
+ * aqui marcaria como falha, ou repetiria, uma pesquisa em andamento.
+ */
+export async function confirmRunStarted(id: string, workflowRunId: string) {
+  try {
+    await updateResearchRunMetadata(id, { workflowRunId });
+    return await getResearchRun(id);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        message: "research_workflow_id_not_saved",
+        runId: id,
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return null;
+  }
+}
+
+/**
  * Marca que o workflow não iniciou, só se a execução ainda está na fila:
  * `start()` pode falhar depois de o workflow ter sido aceito e começado.
  * Devolve `false` se ela já saiu da fila.

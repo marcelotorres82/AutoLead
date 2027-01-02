@@ -28,6 +28,7 @@ vi.mock("@/lib/search-quota", async (original) => ({
 }));
 
 const {
+  confirmRunStarted,
   createResearchRun,
   findActiveLeadResearchRun,
   getResearchRun,
@@ -117,5 +118,12 @@ describe("execuções presas", () => {
     await updateResearchRunMetadata("run-1", { workflowRunId: "wf-1" });
     expect(queries).toHaveLength(1);
     expect(queries[0].sql).toMatch(/^update[\s\S]+\|\|/);
+  });
+
+  it("falha ao gravar o id do workflow iniciado não é lançada", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    rows = null as never;
+    await expect(confirmRunStarted("run-1", "wf-1")).resolves.toBeNull();
+    rows = [];
   });
 });
