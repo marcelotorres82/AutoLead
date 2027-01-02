@@ -3,13 +3,12 @@ import "server-only";
 import { start } from "workflow/api";
 import { getLeadResearchContexts } from "@/lib/lead-repository";
 import {
-  createResearchRun,
+  confirmRunStarted,
   findActiveLeadResearchRun,
   getResearchRun,
-  markResearchRunFailed,
-  updateResearchRunMetadata,
+  markResearchRunStartFailed,
 } from "@/lib/research-run-repository";
-import { LEAD_RUN_PREFIX } from "@/lib/search-quota";
+import { insertRunWithinQuota, leadRunPrefix } from "@/lib/search-quota";
 import { leadResearchWorkflow } from "@/workflows/leads";
 
 export async function enqueueLeadResearch(companyId: string, date: string) {
@@ -19,30 +18,34 @@ export async function enqueueLeadResearch(companyId: string, date: string) {
   if (!context) throw new Error("Empresa não encontrada");
   if (!context.approved)
     throw new Error("A empresa precisa estar aprovada para pesquisar leads");
-  const created = await createResearchRun(
+  const prefix = leadRunPrefix(companyId);
+  const runId = await insertRunWithinQuota({
     date,
-    `${LEAD_RUN_PREFIX}${companyId}-${crypto.randomUUID()}`,
-    `Decisores em ${context.companyName}`,
-  );
-  try {
-    await updateResearchRunMetadata(created.run.id, {
+    kind: `${prefix}${crypto.randomUUID()}`,
+    metadata: {
+      criteria: `Decisores em ${context.companyName}`,
       researchType: "leads",
       companyId,
       companyName: context.companyName,
       stage: "queued",
       progress: 5,
-    });
-    const workflow = await start(leadResearchWorkflow, [
-      created.run.id,
-      companyId,
-    ]);
-    await updateResearchRunMetadata(created.run.id, {
-      workflowRunId: workflow.runId,
-    });
-    return (await getResearchRun(created.run.id)) ?? created.run;
+    },
+    exclusivePrefix: prefix,
+  });
+  // `null`: um pedido simultâneo registrou a pesquisa desta empresa primeiro.
+  const run = runId
+    ? await getResearchRun(runId)
+    : await findActiveLeadResearchRun(companyId);
+  if (!run) throw new Error("Falha ao registrar a pesquisa de leads");
+  if (!runId) return run;
+  let workflow: { runId: string };
+  try {
+    workflow = await start(leadResearchWorkflow, [runId, companyId]);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await markResearchRunFailed(created.run.id, message);
-    throw error;
+    if (await markResearchRunStartFailed(runId, message)) throw error;
+    // Já saiu da fila: o workflow foi aceito e está rodando, apesar do erro.
+    return (await getResearchRun(runId)) ?? run;
   }
+  return (await confirmRunStarted(runId, workflow.runId)) ?? run;
 }

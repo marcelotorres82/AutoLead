@@ -3,9 +3,12 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { start } from "workflow/api";
 import { getDb } from "@/db";
-import { companies, researchRuns } from "@/db/schema";
+import { companies } from "@/db/schema";
 import { dateInSaoPaulo } from "@/lib/domain";
-import { markResearchRunFailed } from "@/lib/research-run-repository";
+import {
+  confirmRunStarted,
+  markResearchRunStartFailed,
+} from "@/lib/research-run-repository";
 import {
   COMPANY_REFRESH_RUN_PREFIX,
   insertRunWithinQuota,
@@ -38,30 +41,16 @@ export async function enqueueCompanyRefresh(companyId: string) {
     },
   });
   if (!runId) throw new Error("Falha ao registrar a atualização");
-  const workflow = await start(companyRefreshWorkflow, [
-    companyId,
-    runId,
-  ]).catch(async (error) => {
+  let workflow: { runId: string };
+  try {
+    workflow = await start(companyRefreshWorkflow, [companyId, runId]);
+  } catch (error) {
     // Sem isto a execução ficaria na fila, reservando quota à toa.
-    await markResearchRunFailed(
-      runId,
-      error instanceof Error ? error.message : String(error),
-    );
-    throw error;
-  });
-  await db
-    .update(researchRuns)
-    .set({
-      metadata: {
-        stage: "queued",
-        progress: 5,
-        researchType: "company-refresh",
-        companyId,
-        companyName: company.name,
-        workflowRunId: workflow.runId,
-      },
-      updatedAt: new Date(),
-    })
-    .where(eq(researchRuns.id, runId));
+    const message = error instanceof Error ? error.message : String(error);
+    if (await markResearchRunStartFailed(runId, message)) throw error;
+    // Já saiu da fila: o workflow foi aceito e está rodando, apesar do erro.
+    return { runId, workflowRunId: undefined };
+  }
+  await confirmRunStarted(runId, workflow.runId);
   return { runId, workflowRunId: workflow.runId };
 }
