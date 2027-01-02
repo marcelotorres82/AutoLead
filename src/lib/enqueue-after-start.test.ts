@@ -7,11 +7,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const start = vi.fn();
+const insertRunWithinQuota = vi.fn();
 const repository = {
   confirmRunStarted: vi.fn(),
-  createResearchRun: vi.fn(),
   findActiveLeadResearchRun: vi.fn(),
-  markResearchRunFailed: vi.fn(),
+  getResearchRun: vi.fn(),
+  markResearchRunStartFailed: vi.fn(),
   updateResearchRunMetadata: vi.fn(),
 };
 const company = { id: "c-1", name: "Acme", domain: "acme.example" };
@@ -32,9 +33,9 @@ vi.mock("@/lib/lead-repository", () => ({
   ],
 }));
 vi.mock("@/lib/search-quota", () => ({
-  LEAD_RUN_PREFIX: "leads-",
+  leadRunPrefix: (id: string) => `leads-${id}-`,
   COMPANY_REFRESH_RUN_PREFIX: "company-refresh-",
-  insertRunWithinQuota: async () => "run-1",
+  insertRunWithinQuota,
 }));
 // Só leitura: um UPDATE direto falharia por não existir aqui.
 vi.mock("@/db", () => ({ getDb: () => ({ select: () => query }) }));
@@ -47,19 +48,22 @@ describe("depois do start()", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     start.mockResolvedValue({ runId: "wf-1" });
-    repository.createResearchRun.mockResolvedValue({ run, created: true });
+    insertRunWithinQuota.mockResolvedValue("run-1");
+    repository.getResearchRun.mockResolvedValue(run);
+    repository.markResearchRunStartFailed.mockResolvedValue(true);
     repository.confirmRunStarted.mockResolvedValue(null);
   });
 
   it("leads: id não gravado não vira falha", async () => {
     await expect(enqueueLeadResearch("c-1", "2027-01-02")).resolves.toBe(run);
-    expect(repository.markResearchRunFailed).not.toHaveBeenCalled();
+    expect(repository.confirmRunStarted).toHaveBeenCalledWith("run-1", "wf-1");
+    expect(repository.markResearchRunStartFailed).not.toHaveBeenCalled();
   });
 
   it("leads: workflow que não inicia é marcado como falha", async () => {
     start.mockRejectedValue(new Error("fila fora"));
     await expect(enqueueLeadResearch("c-1", "2027-01-02")).rejects.toThrow();
-    expect(repository.markResearchRunFailed).toHaveBeenCalledWith(
+    expect(repository.markResearchRunStartFailed).toHaveBeenCalledWith(
       "run-1",
       "fila fora",
     );
@@ -71,5 +75,24 @@ describe("depois do start()", () => {
       workflowRunId: "wf-1",
     });
     expect(repository.confirmRunStarted).toHaveBeenCalledWith("run-1", "wf-1");
+    expect(repository.updateResearchRunMetadata).not.toHaveBeenCalled();
+  });
+
+  it("erro do start() com o workflow já rodando não vira falha", async () => {
+    start.mockRejectedValue(new Error("resposta perdida"));
+    repository.markResearchRunStartFailed.mockResolvedValue(false);
+    await expect(enqueueLeadResearch("c-1", "2027-01-02")).resolves.toBe(run);
+    await expect(enqueueCompanyRefresh("c-1")).resolves.toMatchObject({
+      runId: "run-1",
+    });
+  });
+
+  it("leads: pedido simultâneo devolve a pesquisa já registrada", async () => {
+    insertRunWithinQuota.mockResolvedValue(null);
+    repository.findActiveLeadResearchRun
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(run);
+    await expect(enqueueLeadResearch("c-1", "2027-01-02")).resolves.toBe(run);
+    expect(start).not.toHaveBeenCalled();
   });
 });

@@ -4,8 +4,9 @@ import { and, asc, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { researchRuns, researchStageRuns } from "@/db/schema";
 import {
-  activeRunSql,
+  activeKindSql,
   insertRunWithinQuota,
+  leadRunPrefix,
   requeueUnstartedRun,
   RUN_DEAD_AFTER_MS,
 } from "@/lib/search-quota";
@@ -227,13 +228,7 @@ export async function findActiveLeadResearchRun(companyId: string) {
   const [row] = await getDb()
     .select()
     .from(researchRuns)
-    .where(
-      and(
-        activeRunSql,
-        sql`${researchRuns.metadata} ->> 'researchType' = 'leads'`,
-        sql`${researchRuns.metadata} ->> 'companyId' = ${companyId}`,
-      ),
-    )
+    .where(activeKindSql(leadRunPrefix(companyId)))
     .orderBy(desc(researchRuns.createdAt))
     .limit(1);
   return row ? toView(row) : null;
@@ -296,29 +291,6 @@ export async function markResearchRunStartFailed(id: string, message: string) {
     .where(and(eq(researchRuns.id, id), eq(researchRuns.status, "queued")))
     .returning({ id: researchRuns.id });
   return updated.length > 0;
-}
-
-export async function markResearchRunFailed(id: string, message: string) {
-  const db = getDb();
-  const [row] = await db
-    .select({ metadata: researchRuns.metadata })
-    .from(researchRuns)
-    .where(eq(researchRuns.id, id))
-    .limit(1);
-  await db
-    .update(researchRuns)
-    .set({
-      status: "failed",
-      errors: [message],
-      metadata: {
-        ...((row?.metadata ?? {}) as ResearchRunMetadata),
-        stage: "failed",
-        progress: 100,
-      },
-      completedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(researchRuns.id, id));
 }
 
 /**

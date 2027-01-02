@@ -7,7 +7,7 @@ import { companies } from "@/db/schema";
 import { dateInSaoPaulo } from "@/lib/domain";
 import {
   confirmRunStarted,
-  markResearchRunFailed,
+  markResearchRunStartFailed,
 } from "@/lib/research-run-repository";
 import {
   COMPANY_REFRESH_RUN_PREFIX,
@@ -41,17 +41,16 @@ export async function enqueueCompanyRefresh(companyId: string) {
     },
   });
   if (!runId) throw new Error("Falha ao registrar a atualização");
-  const workflow = await start(companyRefreshWorkflow, [
-    companyId,
-    runId,
-  ]).catch(async (error) => {
+  let workflow: { runId: string };
+  try {
+    workflow = await start(companyRefreshWorkflow, [companyId, runId]);
+  } catch (error) {
     // Sem isto a execução ficaria na fila, reservando quota à toa.
-    await markResearchRunFailed(
-      runId,
-      error instanceof Error ? error.message : String(error),
-    );
-    throw error;
-  });
+    const message = error instanceof Error ? error.message : String(error);
+    if (await markResearchRunStartFailed(runId, message)) throw error;
+    // Já saiu da fila: o workflow foi aceito e está rodando, apesar do erro.
+    return { runId, workflowRunId: undefined };
+  }
   await confirmRunStarted(runId, workflow.runId);
   return { runId, workflowRunId: workflow.runId };
 }

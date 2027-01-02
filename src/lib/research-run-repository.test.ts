@@ -107,17 +107,22 @@ describe("execuções presas", () => {
   });
 
   it("pesquisa de leads morta não bloqueia a empresa", async () => {
-    await expect(findActiveLeadResearchRun("c-1")).resolves.toBeNull();
-    expect(queries[0].sql).toMatch(/"updated_at" > now\(\) - \$\d+::interval/);
-    expect(queries[0].params).toEqual(
-      expect.arrayContaining(["3600 seconds", "c-1"]),
+    await findActiveLeadResearchRun("c-1");
+    // Condição inteira: situação E sinal de vida E empresa.
+    expect(queries[0].sql).toMatch(
+      /where \(\("research_runs"\."status" in \('queued', 'running'\) and "research_runs"\."updated_at" > now\(\) - \$1::interval\) and starts_with\("research_runs"\."kind", \$2\)\) order by/,
     );
+    expect(queries[0].params.slice(0, 2)).toEqual([
+      "3600 seconds",
+      "leads-c-1-",
+    ]);
   });
 
   it("metadados são juntados num só UPDATE, sem leitura antes", async () => {
     await updateResearchRunMetadata("run-1", { workflowRunId: "wf-1" });
     expect(queries).toHaveLength(1);
-    expect(queries[0].sql).toMatch(/^update[\s\S]+\|\|/);
+    expect(queries[0].sql).toMatch(/^update[\s\S]+\|\| \$1::jsonb/);
+    expect(queries[0].params[0]).toBe('{"workflowRunId":"wf-1"}');
   });
 
   it("falha ao gravar o id do workflow iniciado não é lançada", async () => {

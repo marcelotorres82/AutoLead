@@ -23,9 +23,15 @@ const aliveSql = sql`${researchRuns.updatedAt} > now() - ${`${RUN_DEAD_AFTER_MS 
 /** Execução na fila ou em andamento que ainda dá sinal de vida. */
 export const activeRunSql = sql`(${researchRuns.status} in ('queued', 'running') and ${aliveSql})`;
 
+/** Execução ativa cujo `kind` começa com o prefixo. */
+export const activeKindSql = (prefix: string) =>
+  sql`(${activeRunSql} and starts_with(${researchRuns.kind}, ${prefix}))`;
+
 /** Prefixos de `research_runs.kind`; qualquer outro é pesquisa de empresas. */
 export const LEAD_RUN_PREFIX = "leads-";
 export const COMPANY_REFRESH_RUN_PREFIX = "company-refresh-";
+export const leadRunPrefix = (companyId: string) =>
+  `${LEAD_RUN_PREFIX}${companyId}-`;
 
 export function plannedSearchesForKind(kind: string): number {
   if (kind.startsWith(LEAD_RUN_PREFIX)) return PLANNED_SEARCHES.leads;
@@ -80,29 +86,37 @@ const quotaLockSql = sql`select pg_advisory_xact_lock(hashtext('autolead:daily-s
  * mesmo batch (transação no neon-http), então pedidos simultâneos não passam
  * juntos pela checagem. Devolve `null` se outra execução já usa a mesma chave
  * (runDate, kind) e lança `SearchQuotaExceededError` se não houver quota.
+ * Com `exclusivePrefix`, também devolve `null` se já há uma execução ativa com
+ * esse prefixo de `kind` em qualquer data.
  */
 export async function insertRunWithinQuota(input: {
   date: string;
   kind: string;
   provider?: string;
   metadata: Record<string, unknown>;
+  exclusivePrefix?: string;
 }): Promise<string | null> {
   const db = getDb();
   const { date, kind } = input;
   const planned = plannedSearchesForKind(kind);
+  const busy = input.exclusivePrefix
+    ? sql`exists(select 1 from ${researchRuns}
+        where ${activeKindSql(input.exclusivePrefix)})`
+    : sql`false`;
   const [, inserted, state] = await db.batch([
     db.execute(quotaLockSql),
     db.execute<{ id: string }>(sql`
       insert into ${researchRuns} (run_date, kind, status, provider, metadata)
       select ${date}::date, ${kind}::text, 'queued', ${input.provider ?? null}::text, ${JSON.stringify(input.metadata)}::jsonb
       where ${usedSearchesSql(date)} + ${planned}::int <= ${dailyLimitSql}
+        and not ${busy}
       on conflict (run_date, kind) do nothing
       returning id`),
     db.execute<{ used: number; quota: number; taken: boolean }>(sql`
       select ${usedSearchesSql(date)} as used, ${dailyLimitSql} as quota,
-        exists(select 1 from ${researchRuns}
+        (${busy} or exists(select 1 from ${researchRuns}
           where ${researchRuns.runDate} = ${date}::date
-            and ${researchRuns.kind} = ${kind}) as taken`),
+            and ${researchRuns.kind} = ${kind})) as taken`),
   ]);
   const id = inserted.rows[0]?.id;
   if (id) return id;
@@ -207,9 +221,11 @@ export async function requeueUnstartedRun(run: {
 }
 
 /**
- * Soma buscas ao total da execução, antes de fazê-las. A primeira tentativa
- * usa a reserva feita ao enfileirar; cada nova tentativa do workflow repete as
- * buscas e por isso precisa caber na quota de novo, sob a mesma trava.
+ * Soma buscas ao total da execução, antes de fazê-las, se couberem na quota.
+ * Na primeira tentativa a execução ativa já conta pelo máximo planejado; cada
+ * nova tentativa do workflow repete as buscas e precisa caber de novo. A
+ * primeira também é conferida: uma execução dada como morta perde a reserva, e
+ * outra pode tê-la usado antes de o workflow voltar.
  */
 export async function recordRunSearches(runId: string, searches: number) {
   const db = getDb();
@@ -219,8 +235,10 @@ export async function recordRunSearches(runId: string, searches: number) {
     db.execute<{ id: string }>(sql`
       update ${researchRuns}
       set search_count = coalesce(search_count, 0) + ${searches}::int, updated_at = now()
-      where id = ${runId}::uuid and (coalesce(search_count, 0) = 0
-        or ${usedSearchesSql(runDate)} + ${searches}::int <= ${dailyLimitSql})
+      where id = ${runId}::uuid
+        and ${usedSearchesSql(runDate)} + case
+          when ${activeRunSql} and coalesce(${researchRuns.searchCount}, 0) = 0
+          then 0 else ${searches}::int end <= ${dailyLimitSql}
       returning id`),
     db.execute<{ used: number; quota: number }>(
       sql`select ${usedSearchesSql(runDate)} as used, ${dailyLimitSql} as quota`,
