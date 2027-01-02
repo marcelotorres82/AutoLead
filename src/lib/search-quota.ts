@@ -12,6 +12,17 @@ export const PLANNED_SEARCHES = {
   companyRefresh: 4,
 } as const;
 
+/**
+ * Sem atualização há mais que isto, uma execução na fila ou em andamento é
+ * tida como morta: não reserva quota, não bloqueia outra e aparece como falha.
+ */
+export const RUN_DEAD_AFTER_MS = 60 * 60_000;
+
+const aliveSql = sql`${researchRuns.updatedAt} > now() - ${`${RUN_DEAD_AFTER_MS / 1000} seconds`}::interval`;
+
+/** Execução na fila ou em andamento que ainda dá sinal de vida. */
+export const activeRunSql = sql`(${researchRuns.status} in ('queued', 'running') and ${aliveSql})`;
+
 /** Prefixos de `research_runs.kind`; qualquer outro é pesquisa de empresas. */
 export const LEAD_RUN_PREFIX = "leads-";
 export const COMPANY_REFRESH_RUN_PREFIX = "company-refresh-";
@@ -35,13 +46,11 @@ export class SearchQuotaExceededError extends Error {
 /**
  * Buscas das pesquisas de uma data. `search_count` só recebe o que já foi
  * buscado; por isso uma pesquisa na fila ou em execução conta pelo máximo
- * planejado. Sem atualização há mais de 1 hora, a execução é tida como morta
- * e deixa de reservar quota.
+ * planejado. Uma execução morta (`RUN_DEAD_AFTER_MS`) deixa de reservar quota.
  */
 export function researchSearchesSql(date: string | SQL) {
   return sql<number>`(select coalesce(sum(case
-    when ${researchRuns.status} in ('queued', 'running')
-      and ${researchRuns.updatedAt} > now() - interval '1 hour'
+    when ${activeRunSql}
     then greatest(coalesce(${researchRuns.searchCount}, 0), case
       when ${researchRuns.kind} like ${`${LEAD_RUN_PREFIX}%`} then ${PLANNED_SEARCHES.leads}::int
       when ${researchRuns.kind} like ${`${COMPANY_REFRESH_RUN_PREFIX}%`} then ${PLANNED_SEARCHES.companyRefresh}::int
@@ -152,8 +161,14 @@ export async function insertAgentTaskWithinQuota(input: {
 }
 
 /**
+ * As rotas que enfileiram duram no máximo 60 s (`maxDuration`). Passado isso,
+ * uma execução na fila sem `workflowRunId` é de uma função que morreu no meio.
+ */
+const START_ABANDONED_AFTER = "60 seconds";
+
+/**
  * Devolve à fila uma execução cujo workflow nunca iniciou, se ela couber na
- * quota. O UPDATE condicional garante que só um de vários reenvios a reinicie.
+ * quota: `start()` falhou ou a função morreu antes de chamá-lo. O UPDATE condicional garante que só um de vários reenvios a reinicie.
  * Devolve `false` se ela não está (ou não está mais) nesse estado.
  */
 export async function requeueUnstartedRun(run: {
@@ -164,9 +179,14 @@ export async function requeueUnstartedRun(run: {
   const db = getDb();
   const planned = plannedSearchesForKind(run.kind);
   const unstarted = sql`${researchRuns.id} = ${run.id}::uuid
-    and ${researchRuns.status} = 'failed'
     and coalesce(${researchRuns.searchCount}, 0) = 0
-    and ${researchRuns.metadata} ->> 'startFailed' = 'true'`;
+    and ((${researchRuns.status} = 'failed'
+        and ${researchRuns.metadata} ->> 'startFailed' = 'true')
+      or (${researchRuns.status} = 'queued'
+        and ${researchRuns.metadata} ->> 'workflowRunId' is null
+        and ${researchRuns.updatedAt} <= now() - ${START_ABANDONED_AFTER}::interval))`;
+  // Ainda na fila, ela já conta no total usado: não pode contar duas vezes.
+  const extra = sql`case when ${activeRunSql} then 0 else ${planned}::int end`;
   const [, updated, state] = await db.batch([
     db.execute(quotaLockSql),
     db.execute<{ id: string }>(sql`
@@ -174,7 +194,7 @@ export async function requeueUnstartedRun(run: {
       set status = 'queued', errors = '[]'::jsonb, completed_at = null, updated_at = now(),
         metadata = (metadata - 'startFailed') || '{"stage":"queued","progress":5}'::jsonb
       where ${unstarted}
-        and ${usedSearchesSql(run.date)} + ${planned}::int <= ${dailyLimitSql}
+        and ${usedSearchesSql(run.date)} + ${extra} <= ${dailyLimitSql}
       returning id`),
     db.execute<{ used: number; quota: number; unstarted: boolean }>(sql`
       select ${usedSearchesSql(run.date)} as used, ${dailyLimitSql} as quota,

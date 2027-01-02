@@ -9,6 +9,14 @@ import {
 } from "@/lib/research-run-repository";
 import { researchWorkflow } from "@/workflows/research";
 
+/** Outro pedido registrou a pesquisa há pouco e ainda não confirmou o início. */
+export class ResearchStartPendingError extends Error {
+  constructor() {
+    super("A pesquisa ainda está sendo iniciada. Tente de novo em 1 minuto.");
+    this.name = "ResearchStartPendingError";
+  }
+}
+
 export async function enqueueResearch(
   date: string,
   kind: string,
@@ -16,7 +24,12 @@ export async function enqueueResearch(
   forceRefresh = false,
 ) {
   const created = await createResearchRun(date, kind, criteria);
-  if (!created.created) return created.run;
+  if (!created.created) {
+    // Responder "iniciada" aqui encerraria os reenvios do Telegram sem que
+    // nada rodasse, se a função que a registrou morreu antes do start().
+    if (created.awaitingStart) throw new ResearchStartPendingError();
+    return created.run;
+  }
   const runId = created.run.id;
   let workflow: { runId: string };
   try {

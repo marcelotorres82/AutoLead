@@ -3,7 +3,12 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { researchRuns, researchStageRuns } from "@/db/schema";
-import { insertRunWithinQuota, requeueUnstartedRun } from "@/lib/search-quota";
+import {
+  activeRunSql,
+  insertRunWithinQuota,
+  requeueUnstartedRun,
+  RUN_DEAD_AFTER_MS,
+} from "@/lib/search-quota";
 
 export type ResearchRunMetadata = {
   criteria?: string;
@@ -51,16 +56,34 @@ export type ResearchRunView = {
   }>;
 };
 
+/** Execução que parou sem registrar o fim (função ou workflow morreu). */
+function isDeadRun(row: typeof researchRuns.$inferSelect) {
+  return (
+    ["queued", "running"].includes(row.status) &&
+    Date.now() - row.updatedAt.getTime() > RUN_DEAD_AFTER_MS
+  );
+}
+
+/** Na fila e sem workflow registrado: outro pedido ainda pode estar iniciando. */
+function isAwaitingStart(row: typeof researchRuns.$inferSelect) {
+  const { workflowRunId } = (row.metadata ?? {}) as ResearchRunMetadata;
+  return row.status === "queued" && !workflowRunId;
+}
+
 function toView(
   row: typeof researchRuns.$inferSelect,
   stages: Array<typeof researchStageRuns.$inferSelect> = [],
 ): ResearchRunView {
   const metadata = (row.metadata ?? {}) as ResearchRunMetadata;
+  // Só na leitura: se o workflow voltar, o banco segue valendo. Sem isto a
+  // tela mostraria "Na fila" e consultaria a execução a cada 3 s para sempre.
+  const dead = isDeadRun(row);
+  const errors = (row.errors ?? []) as string[];
   return {
     id: row.id,
     date: row.runDate,
     kind: row.kind,
-    status: row.status,
+    status: dead ? "failed" : row.status,
     provider: row.provider ?? undefined,
     model: row.model ?? undefined,
     searchCount: row.searchCount ?? 0,
@@ -68,9 +91,11 @@ function toView(
     duplicateCount: row.duplicateCount ?? 0,
     durationMs: row.durationMs ?? undefined,
     estimatedCost: Number(row.estimatedCost ?? 0),
-    errors: (row.errors ?? []) as string[],
+    errors: dead
+      ? ["Interrompida: sem atualização há mais de 1 hora.", ...errors]
+      : errors,
     criteria: metadata.criteria,
-    stage: metadata.stage ?? row.status,
+    stage: dead ? "failed" : (metadata.stage ?? row.status),
     progress: metadata.progress ?? (row.status === "completed" ? 100 : 0),
     createdAt: row.createdAt.toISOString(),
     completedAt: row.completedAt?.toISOString(),
@@ -91,11 +116,16 @@ function toView(
   };
 }
 
+/**
+ * Registra a pesquisa ou devolve a já registrada com a mesma chave. Só quem
+ * recebe `created: true` inicia o workflow; `awaitingStart` indica que outro
+ * pedido a registrou há pouco e o workflow ainda não está confirmado.
+ */
 export async function createResearchRun(
   date: string,
   kind: string,
   criteria?: string,
-) {
+): Promise<{ run: ResearchRunView; created: boolean; awaitingStart: boolean }> {
   const db = getDb();
   const [existing] = await db
     .select()
@@ -104,17 +134,28 @@ export async function createResearchRun(
     .limit(1);
   if (existing) {
     const { startFailed } = (existing.metadata ?? {}) as ResearchRunMetadata;
-    if (existing.status !== "failed" || startFailed !== true)
-      return { run: toView(existing), created: false };
+    const unstarted =
+      isAwaitingStart(existing) ||
+      (existing.status === "failed" && startFailed === true);
+    if (!unstarted)
+      return { run: toView(existing), created: false, awaitingStart: false };
     const requeued = await requeueUnstartedRun({
       id: existing.id,
       date,
       kind,
     });
     // Relê também quando outro reenvio a reiniciou primeiro.
-    const run = await getResearchRun(existing.id);
-    if (!run) throw new Error("Falha ao reiniciar a pesquisa");
-    return { run, created: requeued };
+    const [current] = await db
+      .select()
+      .from(researchRuns)
+      .where(eq(researchRuns.id, existing.id))
+      .limit(1);
+    if (!current) throw new Error("Falha ao reiniciar a pesquisa");
+    return {
+      run: toView(current),
+      created: requeued,
+      awaitingStart: !requeued && isAwaitingStart(current),
+    };
   }
   // Uma execução já registrada volta acima, sem depender da quota.
   const id = await insertRunWithinQuota({
@@ -128,7 +169,11 @@ export async function createResearchRun(
     .where(and(eq(researchRuns.runDate, date), eq(researchRuns.kind, kind)))
     .limit(1);
   if (!row) throw new Error("Falha ao registrar a pesquisa");
-  return { run: toView(row), created: id !== null };
+  return {
+    run: toView(row),
+    created: id !== null,
+    awaitingStart: id === null && isAwaitingStart(row),
+  };
 }
 
 export async function getResearchRun(id: string) {
@@ -174,39 +219,38 @@ export async function listResearchRuns(limit = 20) {
   return rows.map((row) => toView(row, byRun.get(row.id)));
 }
 
+/**
+ * Pesquisa de leads em andamento para a empresa. Uma execução morta não conta:
+ * ela bloquearia novas pesquisas da mesma empresa para sempre.
+ */
 export async function findActiveLeadResearchRun(companyId: string) {
-  const rows = await getDb()
+  const [row] = await getDb()
     .select()
     .from(researchRuns)
-    .where(inArray(researchRuns.status, ["queued", "running"]))
+    .where(
+      and(
+        activeRunSql,
+        sql`${researchRuns.metadata} ->> 'researchType' = 'leads'`,
+        sql`${researchRuns.metadata} ->> 'companyId' = ${companyId}`,
+      ),
+    )
     .orderBy(desc(researchRuns.createdAt))
-    .limit(100);
-  const row = rows.find((item) => {
-    const metadata = (item.metadata ?? {}) as ResearchRunMetadata;
-    return (
-      metadata.researchType === "leads" && metadata.companyId === companyId
-    );
-  });
+    .limit(1);
   return row ? toView(row) : null;
 }
 
+/**
+ * Junta `patch` aos metadados num só UPDATE: quem enfileira e o workflow
+ * gravam ao mesmo tempo, e ler antes de gravar perderia um dos dois.
+ */
 export async function updateResearchRunMetadata(
   id: string,
   patch: ResearchRunMetadata,
 ) {
-  const db = getDb();
-  const [row] = await db
-    .select({ metadata: researchRuns.metadata })
-    .from(researchRuns)
-    .where(eq(researchRuns.id, id))
-    .limit(1);
-  await db
+  await getDb()
     .update(researchRuns)
     .set({
-      metadata: {
-        ...((row?.metadata ?? {}) as ResearchRunMetadata),
-        ...patch,
-      },
+      metadata: sql`coalesce(${researchRuns.metadata}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
       updatedAt: new Date(),
     })
     .where(eq(researchRuns.id, id));
